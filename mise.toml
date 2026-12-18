@@ -1,0 +1,9 @@
+# Tools for developing unslop. `just setup` installs all of them.
+[tools]
+go = "latest"
+goreleaser = "latest"           # release builds; `just check` validates the config
+shellcheck = "latest"           # lints the hook script that unslop installs
+just = "latest"
+jq = "latest"                   # the installed Stop hook uses it; hook tests need it
+uv = "latest"
+"pipx:specify-cli" = "latest"   # Spec Kit, for the real Spec Kit test and for planning

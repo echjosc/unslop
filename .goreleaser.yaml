@@ -1,0 +1,35 @@
+# Release builds for unslop. Push a tag like v0.2.0 and the release workflow runs this.
+# Try it locally without publishing: just snapshot
+version: 2
+
+project_name: unslop
+
+builds:
+  - main: ./cmd/unslop
+    binary: unslop
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    files: [README.md, LICENSE]
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  github:
+    owner: echjosc
+    name: unslop
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

@@ -1,0 +1,110 @@
+# unslop
+
+A harness and a method for working with coding agents without drowning in slop.
+
+> If your inner coding loop produces slop, automating that loop just produces more slop.
+
+unslop fixes the loop first: agents work under clear rules, can't finish while checks fail, verify their work the way a user would, and every mistake you catch in review gets pushed into a check so it can't come back. Then you scale: more agents, in parallel, on small owned tasks.
+
+The method is in [METHOD.md](METHOD.md).
+
+## What "harness" means here
+
+A coding agent is a model plus a harness: everything around the model that shapes what it does. Claude Code is a harness. unslop is the layer you add on top, per repo:
+
+- **Rules:** `AGENTS.md`, contracts, a Spec Kit constitution
+- **Gates:** a five-command contract (`just setup / dev / reset / check-fast / check`) and a Stop hook that won't let an agent finish while `check-fast` fails
+- **Guardrails:** permissions that block git history rewrites, pushes and secret files
+- **Skills:** verify like a user, climb the correction ladder, garden the repo
+- **A reviewer agent:** read-only fresh eyes on every diff
+- **Planning:** Spec Kit for spec → plan → tasks
+
+## Install
+
+unslop is a single binary with the harness built in.
+
+```bash
+mise use -g github:echjosc/unslop               # recommended
+go install github.com/echjosc/unslop/cmd/unslop@latest
+```
+
+Or download the archive for your platform from [Releases](https://github.com/echjosc/unslop/releases). On macOS, a binary downloaded through a browser is blocked until you allow it: run `xattr -d com.apple.quarantine unslop`, or install with mise instead.
+
+The repos you install into need [mise](https://mise.jdx.dev): it installs everything else (just, jq, uv, Spec Kit).
+
+## Use
+
+```bash
+cd ~/code/my-project
+unslop init --dry-run       # see what would change
+unslop init                 # add the harness, install tools, set up Spec Kit
+unslop init --no-speckit    # harness only, for tiny repos
+unslop version
+unslop --help
+```
+
+`unslop init` never overwrites. If a file already exists and differs, it writes `<file>.unslop-new` next to it for you to merge. It runs `mise install` only when it created `mise.toml` itself; if your repo already had one, merge it and run `just setup`. It records the installed version in `.unslop.json`.
+
+Then:
+
+1. Fill in "What this repo is" in `AGENTS.md`.
+2. Implement the five recipes in the `Justfile`. They fail loudly until you do. See [stacks/](stacks/) for Astro, frontend, Go and PHP starting points.
+3. `just setup && just check`
+4. Break something on purpose and make sure `just check-fast` catches it.
+
+## What gets installed
+
+```
+AGENTS.md                         rules every agent follows
+CLAUDE.md                         points Claude Code at AGENTS.md
+ROADMAP.md                        Now / Next / Later / Done
+Justfile                          the five-command contract
+mise.toml                         just, jq, uv
+contracts/README.md               where building-block contracts go
+docs/FEATURE-MAP.md               how to reach and verify each feature
+.claude/settings.json             permissions + Stop hook
+.claude/hooks/check-on-stop.sh    blocks finishing while check-fast fails (max 3 tries)
+.claude/agents/unslop-reviewer.md read-only reviewer agent
+.claude/skills/unslop-verify/     verify like a user; reusable tools in bin/
+.claude/skills/unslop-ladder/     turn a finding into a check or rule
+.claude/skills/unslop-garden/     sweep for patterns agents shouldn't copy
+.github/workflows/check.yml       CI runs `just check`
+```
+
+Spec Kit is set up by default: it adds `.specify/` and its `/speckit-*` skills, and unslop sets the constitution to point at your `AGENTS.md`, so there's one set of rules, not two. If Spec Kit can't be found, `init` skips that step and tells you; run `just setup` (mise installs it) and run `unslop init` again.
+
+## The loop
+
+1. Pick the next feature from `ROADMAP.md`.
+2. Plan it: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks`. You review the spec. (Skip this for a change that's a single small task, like a typo or one-file fix.)
+3. Run tasks. `[P]` tasks can run in parallel, each in its own worktree (a tool like Claude Squad helps). Everything else runs in order.
+4. Each agent builds, passes `check-fast`, verifies with evidence, and reports.
+5. PR → CI → `unslop-reviewer` → you review → merge.
+6. Every recurring finding climbs the ladder: a check beats a rule, and a rule beats a review comment.
+
+## Developing unslop
+
+```bash
+just setup        # tools, plus .claude/ pointed at template/.claude/
+just dev          # dry run of `unslop init` against .tmp/try
+just check        # gofmt, vet, all tests (incl. real hook and Spec Kit), shellcheck, release config, build
+just snapshot     # build release archives locally into dist/
+```
+
+The harness the binary ships lives in `template/` and is embedded at build time. `just setup` makes `.claude/` point at it, so this repo runs on its own harness. Rules for working on this repo are in [AGENTS.md](AGENTS.md).
+
+### Releasing
+
+```bash
+git tag v0.2.0 && git push --tags
+```
+
+The release workflow runs `just check`, then GoReleaser builds macOS and Linux binaries (amd64 and arm64) and publishes them to a GitHub Release with checksums.
+
+## Credit
+
+The ideas come from Lauren Tan ([poteto](https://github.com/poteto)), especially her talk "All Code Is Slop (Except Mine)": trust before parallel, verification as the key skill, the correction ladder, and the repo as memory. unslop is an independent attempt to turn them into a reusable starting point and isn't affiliated with her or her employer. Planning uses GitHub's [Spec Kit](https://github.com/github/spec-kit).
+
+## License
+
+MIT

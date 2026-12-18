@@ -1,0 +1,108 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCLI(t *testing.T, args ...string) (err error, stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err = execute(context.Background(), args, &out, &errOut)
+	return err, out.String(), errOut.String()
+}
+
+func TestVersionCommand(t *testing.T) {
+	err, out, _ := runCLI(t, "version")
+	if err != nil || !strings.HasPrefix(out, "unslop ") {
+		t.Errorf("version: err %v, output %q", err, out)
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	err, out, _ := runCLI(t, "--version")
+	if err != nil || !strings.Contains(out, currentVersion()) {
+		t.Errorf("--version: err %v, output %q", err, out)
+	}
+}
+
+func TestNoArgsShowsHelp(t *testing.T) {
+	err, out, _ := runCLI(t)
+	if err != nil || !strings.Contains(out, "init") {
+		t.Errorf("no args should list commands: err %v, output %q", err, out)
+	}
+}
+
+func TestUnknownCommandFails(t *testing.T) {
+	if err, _, _ := runCLI(t, "nope"); err == nil {
+		t.Error("unknown command should fail")
+	}
+}
+
+func TestInitRejectsUnknownFlag(t *testing.T) {
+	err, _, errOut := runCLI(t, "init", "--nope")
+	if err == nil || !strings.Contains(err.Error()+errOut, "unknown flag") {
+		t.Errorf("unknown flag: err %v, stderr %q", err, errOut)
+	}
+}
+
+func TestInitRejectsTwoDirectories(t *testing.T) {
+	if err, _, _ := runCLI(t, "init", "a", "b"); err == nil {
+		t.Error("init with two directories should fail")
+	}
+}
+
+func TestInitFlagsWorkInAnyOrder(t *testing.T) {
+	t.Setenv("UNSLOP_MISE", "")
+	t.Setenv("UNSLOP_SPECIFY", "")
+	dir := t.TempDir()
+	err, out, errOut := runCLI(t, "init", "--dry-run", dir, "--no-speckit")
+	if err != nil {
+		t.Fatalf("err %v, stderr %s", err, errOut)
+	}
+	if !strings.Contains(out, "dry run") {
+		t.Error("expected a dry run")
+	}
+	if strings.Contains(out, "speckit") {
+		t.Error("--no-speckit after the directory should still apply")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Error("dry run wrote files")
+	}
+}
+
+func TestInitWritesByDefault(t *testing.T) {
+	t.Setenv("UNSLOP_MISE", "")
+	t.Setenv("UNSLOP_SPECIFY", "")
+	dir := t.TempDir()
+	if err, _, errOut := runCLI(t, "init", dir, "--no-speckit", "--no-tools"); err != nil {
+		t.Fatalf("err %v, stderr %s", err, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Error("init should write files by default")
+	}
+}
+
+func TestInitMissingDirectory(t *testing.T) {
+	err, _, _ := runCLI(t, "init", filepath.Join(t.TempDir(), "nope"), "--no-speckit")
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("missing directory: err %v", err)
+	}
+}
+
+// Piped or redirected output must stay plain text, with no color codes.
+func TestInitOutputHasNoColorWhenNotATerminal(t *testing.T) {
+	t.Setenv("UNSLOP_MISE", "")
+	t.Setenv("UNSLOP_SPECIFY", "")
+	err, out, _ := runCLI(t, "init", t.TempDir(), "--dry-run", "--no-speckit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("output contains ANSI escape codes:\n%q", out)
+	}
+}

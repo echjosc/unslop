@@ -1,0 +1,23 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the GitHub Release and upload the binaries
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # Pin these to commit SHAs (tools like pinact or zizmor help) and keep them updated.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # GoReleaser needs tags and history for the changelog
+      - uses: jdx/mise-action@v5
+      - run: just setup
+      - run: just check
+      - run: goreleaser release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

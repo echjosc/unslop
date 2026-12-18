@@ -1,0 +1,61 @@
+# AGENTS.md
+
+This repo follows the unslop method (`METHOD.md` in the unslop repo). These rules apply to every agent session, on every task.
+
+## What this repo is
+
+<!-- Replace with 2–3 sentences: what this project is, who uses it, and anything an agent must know before touching it. -->
+
+## How work flows
+
+- `ROADMAP.md` lists what's being worked on now, next and later.
+- Features are planned with Spec Kit in `specs/<NNN-feature>/`: `spec.md` → `plan.md` → `tasks.md`. If your task comes from a `tasks.md`, read that feature's `spec.md` and `plan.md` first.
+- Changes that are a single small task (a typo, a one-file fix, a dependency bump) don't need a spec.
+- `contracts/` defines what "correct" looks like for this repo's building blocks. Read the relevant contract before building one.
+- `docs/FEATURE-MAP.md` says how to reach and exercise each feature. Use it to verify your work.
+
+## Commands
+
+Use only these. Don't invent other ways to install, run, reset or check things.
+
+| Command | What it does |
+|---|---|
+| `just setup` | Install pinned tools and dependencies. Run it first in any fresh checkout or worktree. |
+| `just dev` | Run the project locally. |
+| `just reset` | Reset local state (databases, caches, generated files). |
+| `just check-fast` | Fast checks on what changed. Runs automatically when you try to finish. |
+| `just check` | Everything CI runs. Must pass before a task is done. |
+
+## Definition of done
+
+A task is done only when all of these are true:
+
+1. Every acceptance criterion in the task is met.
+2. `just check` passes.
+3. **You verified it works the way a user would use it** (use the `unslop-verify` skill) and your report includes the evidence: output, screenshot, trace, measured number.
+4. You changed files only inside the paths your task owns.
+5. If you needed to change something outside your paths, a contract, or a shared pattern, you stopped and asked instead.
+
+## Hard rules
+
+- **Never write git history.** No `git commit`, `git push`, `git rebase`, `git reset --hard`. Leave changes in the working tree for review.
+- **Never read, print or edit `.env` files or secrets.** Use made-up data in fixtures, seeds and tests.
+- **Fix the cause, never the check.** Don't weaken tests, edit lint or test config, add ignore or disable comments, or change shared values to make a check pass. If you can't pass a check honestly, stop and report it.
+- **Leave only patterns worth copying.** No commented-out code. No comments that explain around a bug instead of fixing it. No "temporary" workarounds. Other agents will copy whatever you leave.
+- **Use the paved road.** If the repo already has a way to do something, use it. Don't add a second way. If the existing way doesn't fit, ask.
+- **In a parallel session, don't edit shared tracking files.** Don't tick boxes in `tasks.md` or edit `ROADMAP.md`. Put progress and follow-ups in your report; a human updates them on merge.
+- **Stop anything you started.** Dev servers, watchers and background processes are stopped before you finish.
+- **No new dependencies** unless the task allows them. Name any you add, and why, in your report.
+- **Don't edit the harness** (`AGENTS.md`, `CLAUDE.md`, `contracts/`, `.specify/memory/constitution.md`, `.claude/`, the Justfile, CI) unless your task explicitly says to.
+
+## Report format
+
+End every task with:
+
+- **Task:** ID and title (for example `specs/003-faq/tasks.md T007`)
+- **Changed:** files, grouped by area
+- **Verified by:** commands you ran, plus the evidence that it works for a user
+- **Not done / deferred:** anything left out, and why
+- **New dependencies:** none, or name + reason
+- **Ladder suggestions:** mistakes you made or saw that a check or rule could prevent next time
+- **Decisions for you:** anything a human must decide

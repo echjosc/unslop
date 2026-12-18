@@ -1,0 +1,381 @@
+// Package install adds the unslop harness to a directory.
+//
+// It never overwrites: a file that already exists and differs gets the new
+// version written next to it as <file>.unslop-new for a human to merge.
+package install
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Options control one install run.
+type Options struct {
+	Target       string    // directory to install into
+	DryRun       bool      // report only, write nothing
+	SpecKit      bool      // set up Spec Kit and the unslop constitution
+	Tools        bool      // run `mise install` when this run created mise.toml
+	Version      string    // unslop version, recorded in .unslop.json
+	Template     fs.FS     // harness files, rooted at the template folder
+	Constitution string    // unslop constitution; TODO(RATIFICATION_DATE) is replaced
+	Out          io.Writer // progress output
+	Styles       Styles    // optional colors for Out; zero value prints plain text
+	Now          func() time.Time
+}
+
+// A Style renders text for the terminal, for example in color.
+type Style func(...string) string
+
+// Styles color the progress output. Any nil Style prints text unchanged.
+type Styles struct {
+	Add, Same, Merge, Step, Warn, Heading Style
+}
+
+func (s Style) render(text string) string {
+	if s == nil {
+		return text
+	}
+	return s(text)
+}
+
+// Result summarizes what a run did, or would do in a dry run.
+type Result struct {
+	Added, Same, Merge int
+	SpecKitSkipped     bool
+}
+
+// ManifestFile records which unslop version installed the harness.
+const ManifestFile = ".unslop.json"
+
+// Run installs the harness into opts.Target.
+func Run(opts Options) (Result, error) {
+	var res Result
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	info, err := os.Stat(opts.Target)
+	if err != nil || !info.IsDir() {
+		return res, fmt.Errorf("target directory not found: %s", opts.Target)
+	}
+	target, err := filepath.Abs(opts.Target)
+	if err != nil {
+		return res, err
+	}
+
+	if opts.DryRun {
+		fmt.Fprintf(opts.Out, "%s %s\n\n", opts.Styles.Heading.render("unslop: dry run for"), target+" (nothing will be written)")
+	} else {
+		fmt.Fprintf(opts.Out, "%s %s\n\n", opts.Styles.Heading.render("unslop: installing into"), target)
+	}
+
+	miseToml, err := writeFiles(opts, target, &res)
+	if err != nil {
+		return res, err
+	}
+
+	if opts.Tools {
+		runTools(opts, target, miseToml)
+	}
+	if opts.SpecKit {
+		if err := setupSpecKit(opts, target, &res); err != nil {
+			return res, err
+		}
+	}
+	if !opts.DryRun {
+		if err := writeManifest(opts, target); err != nil {
+			return res, err
+		}
+	}
+
+	printSummary(opts, res)
+	return res, nil
+}
+
+// What happened to a template file: added, same (identical), or merge.
+type action string
+
+const (
+	added  action = "add"
+	same   action = "same"
+	merged action = "merge"
+)
+
+// line prints one step of progress: a padded, styled label and a message.
+func (opts Options) line(label string, style Style, msg string) {
+	fmt.Fprintf(opts.Out, "  %s %s\n", style.render(fmt.Sprintf("%-7s", label)), msg)
+}
+
+// writeFiles copies every template file into target: add, same, or merge.
+// It reports what happened to mise.toml, which decides whether to run mise.
+func writeFiles(opts Options, target string, res *Result) (action, error) {
+	var miseToml action
+	err := fs.WalkDir(opts.Template, ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		want, err := fs.ReadFile(opts.Template, rel)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(target, filepath.FromSlash(rel))
+		mode := fileMode(rel)
+
+		have, err := os.ReadFile(dest)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			fmt.Fprintf(opts.Out, "  %s     %s\n", opts.Styles.Add.render("add"), rel)
+			res.Added++
+			if rel == "mise.toml" {
+				miseToml = added
+			}
+			if !opts.DryRun {
+				return writeFile(dest, want, mode)
+			}
+		case err != nil:
+			return err
+		case bytes.Equal(have, want):
+			fmt.Fprintf(opts.Out, "  %s    %s\n", opts.Styles.Same.render("same"), opts.Styles.Same.render(rel))
+			res.Same++
+			if rel == "mise.toml" {
+				miseToml = same
+			}
+			if !opts.DryRun && mode == 0o755 {
+				return os.Chmod(dest, mode) // keep scripts runnable
+			}
+		default:
+			fmt.Fprintf(opts.Out, "  %s   %s  (new version -> %s.unslop-new)\n", opts.Styles.Merge.render("merge"), rel, rel)
+			res.Merge++
+			if rel == "mise.toml" {
+				miseToml = merged
+			}
+			if !opts.DryRun {
+				return writeFile(dest+".unslop-new", want, mode)
+			}
+		}
+		return nil
+	})
+	return miseToml, err
+}
+
+// fileMode returns the mode to write a template file with. Embedded files
+// carry no permissions, so scripts are marked executable here.
+func fileMode(rel string) fs.FileMode {
+	if strings.HasSuffix(rel, ".sh") {
+		return 0o755
+	}
+	return 0o644
+}
+
+func writeFile(path string, data []byte, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, mode); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode) // WriteFile keeps an existing file's mode
+}
+
+// runTools runs `mise install` in the target, but only when this run created
+// mise.toml. An existing mise.toml belongs to the repo owner, who may want to
+// review it before tools are installed from it.
+func runTools(opts Options, target string, miseToml action) {
+	fmt.Fprintln(opts.Out)
+	switch miseToml {
+	case same:
+		opts.line("tools", opts.Styles.Step, "mise.toml unchanged; run 'just setup' to install or update tools")
+		return
+	case merged:
+		opts.line("tools", opts.Styles.Warn, "skipped: your mise.toml differs (merge mise.toml.unslop-new, then run 'just setup')")
+		return
+	}
+	if opts.DryRun {
+		opts.line("tools", opts.Styles.Step, "would run: mise install")
+		return
+	}
+	mise := commandFromEnv("UNSLOP_MISE", "mise")
+	if mise == "" {
+		opts.line("tools", opts.Styles.Warn, "skipped: mise isn't installed (https://mise.jdx.dev), then run 'just setup'")
+		return
+	}
+	opts.line("tools", opts.Styles.Step, "running: mise install")
+	if out, err := runIn(target, mise, "install"); err != nil {
+		opts.line("tools", opts.Styles.Warn, "mise install failed; run 'just setup' to retry:\n"+indent(out))
+	}
+}
+
+// setupSpecKit runs `specify init` if the target has no .specify/ yet, then
+// installs the unslop constitution.
+func setupSpecKit(opts Options, target string, res *Result) error {
+	fmt.Fprintln(opts.Out)
+	switch {
+	case isDir(filepath.Join(target, ".specify")):
+		opts.line("speckit", opts.Styles.Step, "already set up (.specify/ exists), skipping init")
+	case opts.DryRun:
+		opts.line("speckit", opts.Styles.Step, "would run: specify init --here --integration claude")
+	default:
+		specify := resolveSpecify(target)
+		if specify == nil {
+			res.SpecKitSkipped = true
+			opts.line("speckit", opts.Styles.Warn, "SKIPPED: Spec Kit isn't installed yet.")
+			fmt.Fprintln(opts.Out, "           Run 'just setup' in the target (mise installs it), then run 'unslop init' again.")
+			return nil
+		}
+		opts.line("speckit", opts.Styles.Step, "running: specify init --here --integration claude")
+		args := append([]string{}, specify[1:]...)
+		args = append(args, "init", "--here", "--force", "--non-interactive",
+			"--integration", "claude", "--ignore-agent-tools")
+		if out, err := runIn(target, specify[0], args...); err != nil {
+			return fmt.Errorf("specify init failed:\n%s", out)
+		}
+	}
+	if opts.DryRun {
+		return nil
+	}
+	return installConstitution(opts, target)
+}
+
+// resolveSpecify finds a way to run Spec Kit: UNSLOP_SPECIFY (used by tests),
+// `specify` on PATH, mise's copy for this directory, then uv's uvx.
+func resolveSpecify(target string) []string {
+	if v, ok := os.LookupEnv("UNSLOP_SPECIFY"); ok {
+		if isExecutable(v) {
+			return []string{v}
+		}
+		return nil
+	}
+	if p, err := exec.LookPath("specify"); err == nil {
+		return []string{p}
+	}
+	if mise := commandFromEnv("UNSLOP_MISE", "mise"); mise != "" {
+		if _, err := runIn(target, mise, "which", "specify"); err == nil {
+			return []string{mise, "exec", "--", "specify"}
+		}
+	}
+	if p, err := exec.LookPath("uvx"); err == nil {
+		return []string{p, "--from", "specify-cli", "specify"}
+	}
+	return nil
+}
+
+// installConstitution replaces Spec Kit's blank constitution with the unslop
+// one. A customized constitution is left alone; the new version goes to
+// constitution.md.unslop-new.
+func installConstitution(opts Options, target string) error {
+	path := filepath.Join(target, ".specify", "memory", "constitution.md")
+	have, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	rendered := strings.ReplaceAll(opts.Constitution, "TODO(RATIFICATION_DATE)", opts.Now().Format("2006-01-02"))
+
+	switch {
+	case bytes.Contains(have, []byte("[PROJECT_NAME]")):
+		opts.line("speckit", opts.Styles.Step, "constitution set to the unslop principles")
+		return os.WriteFile(path, []byte(rendered), 0o644)
+	case withoutDateLine(string(have)) == withoutDateLine(opts.Constitution):
+		opts.line("speckit", opts.Styles.Step, "constitution already up to date")
+		return nil
+	default:
+		opts.line("speckit", opts.Styles.Warn, "constitution exists and differs -> constitution.md.unslop-new")
+		return os.WriteFile(path+".unslop-new", []byte(rendered), 0o644)
+	}
+}
+
+// withoutDateLine drops the Version/Ratified line, which holds install dates,
+// so a constitution installed on another day still compares equal.
+func withoutDateLine(s string) string {
+	var keep []string
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		if !strings.HasPrefix(line, "**Version**") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+type manifest struct {
+	Version string `json:"version"`
+	SpecKit bool   `json:"speckit"`
+}
+
+func writeManifest(opts Options, target string) error {
+	data, err := json.MarshalIndent(manifest{Version: opts.Version, SpecKit: opts.SpecKit}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(target, ManifestFile), append(data, '\n'), 0o644)
+}
+
+func printSummary(opts Options, res Result) {
+	fmt.Fprintf(opts.Out, "\n%s %d to add, %d already identical, %d to merge by hand\n",
+		opts.Styles.Heading.render("unslop:"), res.Added, res.Same, res.Merge)
+	if res.Merge > 0 {
+		if opts.DryRun {
+			fmt.Fprintln(opts.Out, "  Existing files are kept; new versions are saved as <file>.unslop-new.")
+		} else {
+			fmt.Fprintln(opts.Out, "  Merge each <file>.unslop-new into <file>, then delete the .unslop-new files.")
+		}
+	}
+	if opts.DryRun {
+		return
+	}
+	fmt.Fprintln(opts.Out, "\n"+opts.Styles.Heading.render("Next steps:"))
+	fmt.Fprintln(opts.Out, "  1. Fill in 'What this repo is' in AGENTS.md.")
+	fmt.Fprintln(opts.Out, "  2. Implement the five recipes in the Justfile (see stacks/ in the unslop repo).")
+	fmt.Fprintln(opts.Out, "  3. Add your stack's tools to mise.toml, then run: just setup && just check")
+	if res.SpecKitSkipped {
+		fmt.Fprintln(opts.Out, "  4. After 'just setup', run 'unslop init' again to set up Spec Kit.")
+	}
+}
+
+// commandFromEnv returns the command to run for a tool: the path in the env
+// var if set (and executable), otherwise the name if it's on PATH.
+func commandFromEnv(envVar, name string) string {
+	if v, ok := os.LookupEnv(envVar); ok {
+		if isExecutable(v) {
+			return v
+		}
+		return ""
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	return ""
+}
+
+func runIn(dir, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+}
+
+func indent(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = "    " + l
+	}
+	return strings.Join(lines, "\n")
+}

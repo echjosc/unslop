@@ -1,0 +1,8 @@
+.tmp/
+dist/
+*.unslop-new
+
+# Local dev harness: links into template/.claude (see scripts/dev-links.sh),
+# plus Spec Kit's own files if you plan unslop features with it.
+/.claude
+/.specify

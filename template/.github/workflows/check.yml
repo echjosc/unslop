@@ -1,0 +1,19 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # Pin these to commit SHAs (tools like pinact or zizmor help) and keep them updated.
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: just setup
+      - run: just check
