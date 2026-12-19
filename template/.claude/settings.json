@@ -2,6 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(just:*)",
+      "Bash(.claude/skills/unslop-verify/bin/devserver.sh:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",

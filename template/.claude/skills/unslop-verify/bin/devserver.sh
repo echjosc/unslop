@@ -4,18 +4,20 @@
 #   devserver.sh start [--timeout SECONDS]   start it, wait until it answers, print its URL (default timeout 60)
 #   devserver.sh url                         print the URL of the running server
 #   devserver.sh stop                        stop it and every process it started
+#                                            (SIGTERM, then SIGKILL after 10s)
 #
 # The URL is the first http://localhost:<port> or http://127.0.0.1:<port> the
 # server prints, so it works whichever port the server ends up on.
 #
-# The record of what's running and the server's log live in
-# .git/unslop-devserver/ (one per worktree): git never tracks or shows them.
+# The record of what's running and the server's log live in the git dir, in
+# unslop-devserver/ (each worktree has its own): git never tracks or shows them.
 set -euo pipefail
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "devserver: $*" >&2; exit 1; }
 
-root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run this inside a git repository"
+root=$(git rev-parse --show-toplevel 2>/dev/null) \
+  || die "$PWD is not inside a git repository. Run this from the project (it keeps its record in the repo's git dir)."
 state_dir="$(git rev-parse --absolute-git-dir)/unslop-devserver"
 state="$state_dir/state.json"
 log="$state_dir/dev.log"
@@ -77,36 +79,60 @@ printed_url() {
     | head -n 1 || true
 }
 
-# stop_server stops the recorded server, confirms each process and the port are
-# gone, and removes the record. Returns non-zero if anything survived.
-stop_server() {
-  local pgid url pids pid survivors="" count=0 tries=0 host port path
-  pgid=$(jq -r .pgid "$state")
-  url=$(jq -r '.url // empty' "$state")
-  pids=$(server_pids)
-  for pid in $pids; do count=$((count + 1)); done
-  if [ -n "$pids" ]; then
-    # The group signal also reaches processes started since server_pids looked.
-    kill -TERM -- "-$pgid" 2>/dev/null || true # the group is empty if only moved-out descendants remain
-    for pid in $pids; do
-      kill -TERM "$pid" 2>/dev/null || true # it may have exited after the group signal; checked below
-    done
-  fi
-  while [ "$tries" -lt 50 ]; do
+# signal_server SIGNAL "PIDS" sends SIGNAL to the server's process group and to
+# each of PIDS, which includes descendants that moved to a group of their own.
+signal_server() {
+  local pid
+  # The group signal also reaches processes started since PIDS were listed.
+  kill "-$1" -- "-$pgid" 2>/dev/null || true # the group is empty if only moved-out descendants remain
+  for pid in $2; do
+    kill "-$1" "$pid" 2>/dev/null || true # it may have exited already; wait_for_exit checks what's left
+  done
+}
+
+# wait_for_exit SECONDS "PIDS" waits up to SECONDS until none of PIDS or the
+# server's processes are left, and sets survivors to whatever still is.
+wait_for_exit() {
+  local deadline=$((SECONDS + $1)) pid
+  while :; do
     survivors=""
-    for pid in $pids $(server_pids); do
+    for pid in $2 $(server_pids); do
       if kill -0 "$pid" 2>/dev/null; then
         case " $survivors " in *" $pid "*) ;; *) survivors="$survivors $pid" ;; esac
       fi
     done
-    [ -z "$survivors" ] && break
+    if [ -z "$survivors" ] || [ "$SECONDS" -ge "$deadline" ]; then return 0; fi
     sleep 0.2
-    tries=$((tries + 1))
   done
+}
+
+# list_pids "PIDS" prints each of PIDS that still exists, to stderr.
+list_pids() {
+  local pid
+  for pid in $1; do ps -o pid=,stat=,command= -p "$pid" >&2 || true; done # it may exit as we list it
+}
+
+# stop_server stops the recorded server: SIGTERM, then SIGKILL for anything
+# still there after 10s. It confirms each process and the port are gone and
+# removes the record. Returns non-zero only if something survived SIGKILL.
+stop_server() {
+  local pgid url pids pid survivors="" count=0 host port path
+  pgid=$(jq -r .pgid "$state")
+  url=$(jq -r '.url // empty' "$state")
+  pids=$(server_pids)
+  for pid in $pids; do count=$((count + 1)); done
+  if [ -n "$pids" ]; then signal_server TERM "$pids"; fi
+  wait_for_exit 10 "$pids"
   if [ -n "$survivors" ]; then
-    echo "devserver: these dev server processes are still running 10s after SIGTERM:" >&2
-    for pid in $survivors; do ps -o pid=,command= -p "$pid" >&2 || true; done # it may exit as we list it
-    echo "devserver: stop them by PID (kill -KILL <pid>), then run $self stop again." >&2
+    echo "devserver: these processes were still running 10s after SIGTERM, so they got SIGKILL:" >&2
+    list_pids "$survivors"
+    signal_server KILL "$survivors"
+    wait_for_exit 5 "$survivors"
+  fi
+  if [ -n "$survivors" ]; then
+    echo "devserver: these processes survived SIGKILL (STAT Z means exited, but their parent hasn't reaped them):" >&2
+    list_pids "$survivors"
+    echo "devserver: run $self stop again once they're gone." >&2
     return 1
   fi
   if [ -n "$url" ]; then

@@ -39,7 +39,7 @@ cd ~/code/my-project
 unslop init --dry-run       # see what would change
 unslop init                 # add the harness, install tools, set up Spec Kit
 unslop init --no-speckit    # harness only, for tiny repos
-unslop init --lite          # only AGENTS.md, CLAUDE.md, the Justfile and the Stop hook (no Spec Kit)
+unslop init --lite          # only AGENTS.md, CLAUDE.md, the Justfile, the Stop hook and devserver.sh (no Spec Kit)
 unslop init --stack tanstack-start-cloudflare   # a Justfile with working recipes instead of placeholders
 unslop version
 unslop --help
@@ -47,7 +47,7 @@ unslop --help
 
 `unslop init` never overwrites. If a file already exists and differs, it writes `<file>.unslop-new` next to it for you to merge. It runs `mise install` only when it created `mise.toml` itself; if your repo already had one, merge it and run `just setup`. It records the installed version in `.unslop.json`.
 
-`--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, the Stop hook and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `Justfile` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
+`--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, the Stop hook, `devserver.sh` and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `Justfile` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
 
 Then:
 
@@ -70,6 +70,7 @@ docs/FEATURE-MAP.md               how to reach and verify each feature
 .claude/hooks/check-on-stop.sh    blocks finishing while check-fast fails (max 3 tries)
 .claude/agents/unslop-reviewer.md read-only reviewer agent
 .claude/skills/unslop-verify/     verify like a user; reusable tools in bin/
+.claude/skills/unslop-verify/bin/devserver.sh  start, find and stop the dev server (`just dev`)
 .claude/skills/unslop-ladder/     turn a finding into a check or rule
 .claude/skills/unslop-garden/     sweep for patterns agents shouldn't copy
 .github/workflows/check.yml       CI runs `just check`

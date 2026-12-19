@@ -126,8 +126,8 @@ func TestInitLiteStackDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err %v, stderr %s", err, errOut)
 	}
-	if !strings.Contains(out, "unslop: 5 to add") || strings.Contains(out, "speckit") {
-		t.Errorf("want 5 files and no Spec Kit, got:\n%s", out)
+	if !strings.Contains(out, "unslop: 6 to add") || strings.Contains(out, "speckit") {
+		t.Errorf("want 6 files and no Spec Kit, got:\n%s", out)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Error("dry run wrote files")

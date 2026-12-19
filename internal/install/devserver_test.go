@@ -1,6 +1,7 @@
 package install
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ import (
 //	serve     prints a URL on a random port, then serves it after a second
 //	silent    never prints a URL
 //	stubborn  like serve, but its child ignores SIGTERM
+//	detached  like serve, but its child moves to a process group of its own
 //
 // The fake always starts a child process, like just → pnpm → vite.
 func TestMain(m *testing.M) {
@@ -47,6 +49,9 @@ func runFakeDevServer(mode string) {
 	}
 	child := exec.Command(os.Args[0])
 	child.Env = append(os.Environ(), "UNSLOP_FAKE_DEVSERVER="+childMode)
+	if mode == "detached" {
+		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	if err := child.Start(); err != nil {
 		panic(err)
 	}
@@ -92,13 +97,20 @@ type devRepo struct {
 	pids   string
 }
 
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.email=t@example.com", "-c", "user.name=t"}, args...)...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
 func newDevRepo(t *testing.T, mode string) *devRepo {
 	t.Helper()
 	requireTools(t, "bash", "git", "jq", "just", "ps")
 	dir := installInto(t)
-	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
-	}
+	gitIn(t, dir, "init", "-q")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -257,34 +269,139 @@ func TestDevServerRefusesSecondStart(t *testing.T) {
 	r.mustRun("stop")
 }
 
-func TestDevServerStopFailsWhenAProcessSurvives(t *testing.T) {
+func TestDevServerStopKillsWhatIgnoresSIGTERM(t *testing.T) {
 	r := newDevRepo(t, "stubborn")
 	r.mustRun("start")
 	pids := r.fakePIDs()
 	if len(pids) != 2 {
 		t.Fatalf("fake should record itself and its child, got %v", pids)
 	}
-	server, child := pids[0], pids[1]
-	out, err := r.run("stop")
-	if err == nil {
-		t.Fatalf("stop should fail while a process ignores SIGTERM, got: %s", out)
+	child := pids[1]
+	out := r.mustRun("stop")
+	if !strings.Contains(out, "so they got SIGKILL") || !strings.Contains(out, strconv.Itoa(child)) {
+		t.Errorf("stop should name the child (%d) as needing SIGKILL, got: %s", child, out)
 	}
-	if !strings.Contains(out, strconv.Itoa(child)) {
-		t.Errorf("stop should name the surviving PID %d, got: %s", child, out)
+	if !strings.Contains(out, "is free") {
+		t.Errorf("stop should confirm the port is free, got: %s", out)
 	}
-	if alive(server) {
-		t.Errorf("the server (%d) should have stopped", server)
+	for _, pid := range pids {
+		if alive(pid) {
+			t.Errorf("process %d is still running after stop", pid)
+		}
 	}
-	if !alive(child) {
-		t.Fatalf("the stubborn child (%d) should still be running", child)
-	}
-	if err := syscall.Kill(child, syscall.SIGKILL); err != nil {
+}
+
+// A zombie is the one process SIGKILL can't remove: it has already exited and
+// stays until its parent reaps it. This test makes one in the server's process
+// group, with the test itself as the parent that doesn't reap it yet.
+func TestDevServerStopFailsWhenAProcessSurvivesSIGKILL(t *testing.T) {
+	r := newDevRepo(t, "serve")
+	r.mustRun("start")
+	var state struct{ Pgid int }
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(r.dir, ".git/unslop-devserver/state.json"))), &state); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 50 && alive(child); i++ {
-		time.Sleep(100 * time.Millisecond)
+	unreaped := exec.Command(os.Args[0])
+	unreaped.Env = append(os.Environ(), "UNSLOP_FAKE_DEVSERVER=child")
+	unreaped.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: state.Pgid}
+	if err := unreaped.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unreaped.Process.Kill(); _ = unreaped.Wait() }) // already reaped unless the test failed early
+
+	out, err := r.run("stop")
+	if err == nil {
+		t.Fatalf("stop should fail while a process survives SIGKILL, got: %s", out)
+	}
+	pid := strconv.Itoa(unreaped.Process.Pid)
+	if !strings.Contains(out, "survived SIGKILL") || !strings.Contains(out, pid) {
+		t.Errorf("stop should name %s as surviving SIGKILL, got: %s", pid, out)
+	}
+	for _, pid := range r.fakePIDs() {
+		if alive(pid) {
+			t.Errorf("fake process %d should have stopped", pid)
+		}
+	}
+	if err := unreaped.Wait(); err == nil {
+		t.Error("the unreaped process should have been killed by a signal")
 	}
 	if out := r.mustRun("stop"); !strings.Contains(out, "is free") {
-		t.Errorf("stop after the survivor is gone should succeed, got: %s", out)
+		t.Errorf("stop once the survivor is gone should succeed, got: %s", out)
+	}
+}
+
+// Guards against a real case: pnpm runs Vite in a process group of its own,
+// so signalling only the process group `start` created left Vite running.
+func TestDevServerStopReachesChildInItsOwnProcessGroup(t *testing.T) {
+	r := newDevRepo(t, "detached")
+	r.mustRun("start")
+	pids := r.fakePIDs()
+	if len(pids) != 2 {
+		t.Fatalf("fake should record itself and its child, got %v", pids)
+	}
+	serverGroup, err := syscall.Getpgid(pids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	childGroup, err := syscall.Getpgid(pids[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serverGroup == childGroup {
+		t.Fatalf("the child should be in its own process group, both are in %d", childGroup)
+	}
+	out := r.mustRun("stop")
+	if strings.Contains(out, "SIGKILL") {
+		t.Errorf("SIGTERM should have been enough, got: %s", out)
+	}
+	for _, pid := range pids {
+		if alive(pid) {
+			t.Errorf("process %d is still running after stop", pid)
+		}
+	}
+}
+
+func TestDevServerWorksInAWorktree(t *testing.T) {
+	main := newDevRepo(t, "serve")
+	gitIn(t, main.dir, "add", "-A")
+	gitIn(t, main.dir, "commit", "-qm", "harness")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, main.dir, "worktree", "add", "-q", worktree)
+	r := *main
+	r.dir = worktree
+	r.script = filepath.Join(worktree, ".claude/skills/unslop-verify/bin/devserver.sh")
+
+	url := strings.TrimSpace(r.mustRun("start"))
+	if !localURL.MatchString(url) {
+		t.Fatalf("start printed %q", url)
+	}
+	if got := strings.TrimSpace(r.mustRun("url")); got != url {
+		t.Errorf("url printed %q, want %q", got, url)
+	}
+	if _, err := os.Stat(filepath.Join(main.dir, ".git/worktrees/wt/unslop-devserver/state.json")); err != nil {
+		t.Error("the worktree's record should be in its own git dir, .git/worktrees/wt/")
+	}
+	if out, err := main.run("url"); err == nil {
+		t.Errorf("the main checkout has no server of its own, but url printed %q", out)
+	}
+	if out := r.mustRun("stop"); !strings.Contains(out, "is free") {
+		t.Errorf("stop should confirm the port is free, got: %s", out)
+	}
+}
+
+func TestDevServerFailsOutsideAGitRepo(t *testing.T) {
+	r := newDevRepo(t, "serve")
+	outside := t.TempDir()
+	for _, command := range []string{"start", "url", "stop"} {
+		cmd := exec.Command(r.script, command)
+		cmd.Dir = outside
+		cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(outside))
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("%s outside a git repo should fail, got: %s", command, out)
+		}
+		if !strings.Contains(string(out), "is not inside a git repository") {
+			t.Errorf("%s should say it needs a git repo, got: %s", command, out)
+		}
 	}
 }

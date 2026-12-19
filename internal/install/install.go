@@ -129,6 +129,7 @@ var liteFiles = map[string]bool{
 	"Justfile":                       true,
 	".claude/settings.json":          true,
 	".claude/hooks/check-on-stop.sh": true,
+	".claude/skills/unslop-verify/bin/devserver.sh": true,
 }
 
 // harnessFile is one file to install and the file system it comes from.
