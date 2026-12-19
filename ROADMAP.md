@@ -1,10 +1,15 @@
-## Now
+## Done
 
 - scratch.sh: one paved road for scratch files, with no permission prompts
+- scratch.sh follow-ups: shellcheck every .sh automatically, lock the allow rules with a test (allow-listed scripts never run their arguments), document the mise ceiling for scratch projects
+
+## Now
+
+- tanstack-start-cloudflare follow-ups: ship vitest.config.ts, add the Biome first-run step to the notes, mention the config in the "Vitest isn't installed" message
+
 
 ## Next
 
-- tanstack-start-cloudflare follow-ups: ship vitest.config.ts, add the Biome first-run step to the notes, mention the config in the "Vitest isn't installed" message
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
 

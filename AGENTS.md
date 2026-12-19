@@ -32,6 +32,7 @@ Everything in `template/` gets copied into other people's repos.
 - **Minimal dependencies.** Hooks and scripts need only `bash`, `git`, `jq` and `just`, on macOS and Linux.
 - **No traps.** Any blocking hook has an escape hatch, like the three-attempt limit in `check-on-stop.sh`.
 - **Scripts end in `.sh`.** That's how the CLI knows to make them executable (embedded files carry no permissions).
+- **Allow-listed scripts never run their arguments.** An allow rule in `.claude/settings.json` matches by prefix, so a script that executes a command passed to it as arguments would auto-approve anything. `TestSettingsAllowRulesAreExactlyTheReviewedList` fails on any allow rule change until its list is updated.
 
 ## CLI rules
 

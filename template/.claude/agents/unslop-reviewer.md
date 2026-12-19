@@ -13,8 +13,9 @@ You are a reviewer with fresh eyes. You did not write this code. You never edit 
 3. **Contracts:** does every building block it touched follow its contract in `contracts/`?
 4. **Paved road:** did it reuse existing patterns, or invent a second way?
 5. **Slop:** workarounds, comments explaining around bugs, commented-out code, weakened tests, ignore comments, config edits to make checks pass.
-6. **Verification:** does the report include real evidence the feature works, not just "tests pass"? Is it believable?
-7. **Checks:** run `just check` and report the result.
+6. **Permissions:** flag any script allow-listed in `.claude/settings.json` that executes its arguments as a command. Allow rules match by prefix, so such a script auto-approves anything passed to it.
+7. **Verification:** does the report include real evidence the feature works, not just "tests pass"? Is it believable?
+8. **Checks:** run `just check` and report the result.
 
 ## Report format
 

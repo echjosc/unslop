@@ -1,7 +1,9 @@
 package unslop
 
 import (
+	"encoding/json"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,6 +24,38 @@ func TestTemplateIncludesDotfiles(t *testing.T) {
 		if _, err := fs.Stat(Template(), path); err != nil {
 			t.Errorf("embedded template is missing %s: %v", path, err)
 		}
+	}
+}
+
+// An allow-listed script must never run a command passed to it as arguments:
+// the allow rule matches by prefix, so it would auto-approve anything after it.
+// scratch.sh once had a run subcommand that did exactly that, and it was removed.
+// Review any change here with that in mind before updating the list.
+var expectedAllowRules = []string{
+	"Bash(just:*)",
+	"Bash(.claude/skills/unslop-verify/bin/devserver.sh:*)",
+	"Bash(.claude/skills/unslop-verify/bin/scratch.sh:*)",
+	"Bash(git status:*)",
+	"Bash(git diff:*)",
+	"Bash(git log:*)",
+	"Bash(git show:*)",
+}
+
+func TestSettingsAllowRulesAreExactlyTheReviewedList(t *testing.T) {
+	b, err := fs.ReadFile(Template(), ".claude/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(b, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(settings.Permissions.Allow, expectedAllowRules) {
+		t.Errorf("settings.json allow rules changed:\n got  %q\n want %q\nCheck that no allow-listed script runs its arguments, then update expectedAllowRules.", settings.Permissions.Allow, expectedAllowRules)
 	}
 }
 
