@@ -409,6 +409,7 @@ func printSummary(opts Options, res Result) {
 	if res.SpecKitSkipped {
 		steps = append(steps, "After 'just setup', run 'unslop init' again to set up Spec Kit.")
 	}
+	steps = append(steps, "Open Claude Code here and trust the folder. Until you do, it ignores the allow rules in .claude/settings.json, so it asks permission for everything (every fresh clone too).")
 	fmt.Fprintln(opts.Out, "\n"+opts.Styles.Heading.render("Next steps:"))
 	for i, step := range steps {
 		fmt.Fprintf(opts.Out, "  %d. %s\n", i+1, step)

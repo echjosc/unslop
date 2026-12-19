@@ -685,3 +685,16 @@ func TestSpecKitReal(t *testing.T) {
 		t.Error("expected the unslop constitution")
 	}
 }
+
+// Claude Code ignores a project's allow rules until the folder is trusted, so
+// a fresh install that doesn't say so looks like its permissions are broken.
+func TestNextStepsSayToTrustTheFolder(t *testing.T) {
+	for _, lite := range []bool{false, true} {
+		opts, out := testOpts(t, t.TempDir())
+		opts.Lite = lite
+		mustRun(t, opts)
+		if !strings.Contains(out.String(), "Open Claude Code here and trust the folder") {
+			t.Errorf("lite=%v: next steps should say to trust the folder:\n%s", lite, out)
+		}
+	}
+}

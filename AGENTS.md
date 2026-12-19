@@ -18,7 +18,7 @@ unslop is a harness and method for coding agents, shipped as a Go CLI. The produ
 | `just setup` | Install tools (Go, GoReleaser, shellcheck, just, jq, uv, Spec Kit) and set up `.claude/`. |
 | `just dev` | Dry run of `unslop init` against `.tmp/try`. |
 | `just reset` | Remove scratch and build output (`.tmp/`, `dist/`). |
-| `just check-fast` | gofmt, vet, unit tests, shellcheck, `.claude/` drift. Runs automatically when you try to finish. |
+| `just check-fast` | gofmt, vet, unit tests, shellcheck, no silenced checks (`scripts/check-no-silencing.sh`), `.claude/` drift. Runs automatically when you try to finish. |
 | `just check` | Everything CI runs: the above plus integration tests (real hook, real Spec Kit), GoReleaser config, build. |
 | `just snapshot` | Build release archives locally into `dist/` without publishing. |
 

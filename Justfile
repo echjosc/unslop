@@ -18,12 +18,13 @@ dev:
 reset:
     rm -rf .tmp dist
 
-# Formatting, vet, unit tests, shellcheck, harness links. Takes seconds.
+# Formatting, vet, unit tests, shellcheck, no silenced checks, harness links. Takes seconds.
 check-fast:
     test -z "$(gofmt -l .)" || (gofmt -l . && echo "run: gofmt -w ." && exit 1)
     go vet ./...
     go test -short ./...
     shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh scripts/*.sh
+    scripts/check-no-silencing.sh
     scripts/dev-links.sh --check
 
 # Everything CI runs: the above, plus integration tests (real hook, real Spec Kit), release config, build
@@ -32,6 +33,7 @@ check:
     go vet ./...
     go test ./...
     shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh scripts/*.sh
+    scripts/check-no-silencing.sh
     scripts/dev-links.sh --check
     goreleaser check
     go build -o .tmp/unslop ./cmd/unslop
