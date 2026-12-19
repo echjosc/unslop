@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/echjosc/unslop"
@@ -209,6 +211,277 @@ func TestMissingTargetIsAnError(t *testing.T) {
 	opts, _ := testOpts(t, filepath.Join(t.TempDir(), "nope"))
 	if _, err := Run(opts); err == nil {
 		t.Error("expected an error for a missing target directory")
+	}
+}
+
+// --- lite --------------------------------------------------------------------
+
+func installedFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Base(p) != ManifestFile {
+			rel, _ := filepath.Rel(dir, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestLiteInstallsOnlyTheCore(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := testOpts(t, dir)
+	opts.Lite = true
+	mustRun(t, opts)
+
+	got := strings.Join(installedFiles(t, dir), " ")
+	want := ".claude/hooks/check-on-stop.sh .claude/settings.json AGENTS.md CLAUDE.md Justfile"
+	if got != want {
+		t.Errorf("lite installed:\n  %s\nwant:\n  %s", got, want)
+	}
+	var m manifest
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, ManifestFile))), &m); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Lite || m.SpecKit {
+		t.Errorf("manifest = %+v, want lite and no speckit", m)
+	}
+}
+
+func TestLiteSkipsSpecKitAndTools(t *testing.T) {
+	dir := t.TempDir()
+	opts, out := testOpts(t, dir)
+	t.Setenv("UNSLOP_SPECIFY", fakeSpecify(t))
+	mise, log := fakeMise(t)
+	t.Setenv("UNSLOP_MISE", mise)
+	opts.Lite = true
+	opts.SpecKit = true
+	opts.Tools = true
+	mustRun(t, opts)
+	if isDir(filepath.Join(dir, ".specify")) {
+		t.Error("lite must not set up Spec Kit")
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Errorf("lite installs no mise.toml, so mise must not run, calls: %q", read(t, log))
+	}
+	if strings.Contains(out.String(), "mise.toml") {
+		t.Errorf("lite next steps must not mention mise.toml:\n%s", out)
+	}
+}
+
+// settings.json must not point at anything a lite install leaves out.
+func TestLiteSettingsReferenceOnlyInstalledFiles(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := testOpts(t, dir)
+	opts.Lite = true
+	mustRun(t, opts)
+
+	settings := read(t, filepath.Join(dir, ".claude/settings.json"))
+	for _, ref := range regexp.MustCompile(`\.claude/[A-Za-z0-9_./-]+`).FindAllString(settings, -1) {
+		if _, err := os.Stat(filepath.Join(dir, ref)); err != nil {
+			t.Errorf("settings.json references %s, which lite didn't install", ref)
+		}
+	}
+}
+
+// --- stacks ------------------------------------------------------------------
+
+func stackOpts(t *testing.T, dir string) (Options, *bytes.Buffer) {
+	t.Helper()
+	opts, out := testOpts(t, dir)
+	stack, err := unslop.Stack("tanstack-start-cloudflare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Stack = stack
+	return opts, out
+}
+
+func stackJustfile(t *testing.T) string {
+	t.Helper()
+	stack, err := unslop.Stack("tanstack-start-cloudflare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := fs.ReadFile(stack, "Justfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestStackReplacesJustfile(t *testing.T) {
+	dir := t.TempDir()
+	opts, out := stackOpts(t, dir)
+	res := mustRun(t, opts)
+
+	justfile := read(t, filepath.Join(dir, "Justfile"))
+	if justfile != stackJustfile(t) {
+		t.Error("Justfile should be the stack's")
+	}
+	if strings.Contains(justfile, "_todo") {
+		t.Error("a stack Justfile must not contain placeholders")
+	}
+	if res.Added != templateFileCount(t) {
+		t.Errorf("added %d files, want the full template (%d)", res.Added, templateFileCount(t))
+	}
+	if strings.Contains(out.String(), "Implement the five recipes") {
+		t.Errorf("next steps should skip implementing recipes when a stack is used:\n%s", out)
+	}
+}
+
+// Every file in a stack's folder must be installed, either replacing the
+// template file at its path or added. An earlier version only took stack files
+// that replaced a template file, so any other stack file was silently dropped.
+func TestEveryStackFileIsInstalled(t *testing.T) {
+	for _, name := range unslop.StackNames() {
+		stack, err := unslop.Stack(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts, _ := testOpts(t, t.TempDir())
+		opts.Stack = stack
+		files, err := harnessFiles(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fromStack := map[string]bool{}
+		for _, file := range files {
+			if file.source == stack {
+				fromStack[file.rel] = true
+			}
+		}
+		err = fs.WalkDir(stack, ".", func(rel string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && !fromStack[rel] {
+				t.Errorf("stacks/%s/%s is not in the install set", name, rel)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStackAddsFilesNotInTemplate(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := testOpts(t, dir)
+	opts.Stack = fstest.MapFS{
+		"Justfile":     {Data: []byte("stack justfile\n")},
+		"biome.json":   {Data: []byte("{}\n")},
+		"tools/run.sh": {Data: []byte("#!/usr/bin/env bash\n")},
+	}
+	res := mustRun(t, opts)
+	if got := read(t, filepath.Join(dir, "Justfile")); got != "stack justfile\n" {
+		t.Errorf("Justfile = %q, want the stack's", got)
+	}
+	if got := read(t, filepath.Join(dir, "biome.json")); got != "{}\n" {
+		t.Errorf("biome.json = %q, want the stack's", got)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "tools/run.sh")); err != nil || info.Mode()&0o111 == 0 {
+		t.Errorf("an added stack script must be installed and executable (err %v)", err)
+	}
+	if want := templateFileCount(t) + 2; res.Added != want {
+		t.Errorf("added %d files, want %d", res.Added, want)
+	}
+}
+
+func TestManifestRecordsStack(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := stackOpts(t, dir)
+	opts.StackName = "tanstack-start-cloudflare"
+	mustRun(t, opts)
+	var m manifest
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, ManifestFile))), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Stack != "tanstack-start-cloudflare" {
+		t.Errorf("manifest stack = %q", m.Stack)
+	}
+
+	plain := t.TempDir()
+	opts, _ = testOpts(t, plain)
+	mustRun(t, opts)
+	if !strings.Contains(read(t, filepath.Join(plain, ManifestFile)), `"stack": ""`) {
+		t.Errorf("an install without a stack should record an empty stack, got:\n%s", read(t, filepath.Join(plain, ManifestFile)))
+	}
+}
+
+func TestStackMiseTomlAddsNodeAndPnpm(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := stackOpts(t, dir)
+	mustRun(t, opts)
+	miseToml := read(t, filepath.Join(dir, "mise.toml"))
+	template, err := fs.ReadFile(unslop.Template(), "mise.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(template), "\n") {
+		if strings.Contains(line, "= ") && !strings.Contains(miseToml, line) {
+			t.Errorf("stack mise.toml is missing the template's %q", line)
+		}
+	}
+	for _, tool := range []string{"node = ", "pnpm = "} {
+		if !strings.Contains(miseToml, tool) {
+			t.Errorf("stack mise.toml is missing %s", tool)
+		}
+	}
+}
+
+func TestStackExistingJustfileIsNeverOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Justfile"), []byte("mine:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts, _ := stackOpts(t, dir)
+	mustRun(t, opts)
+	if got := read(t, filepath.Join(dir, "Justfile")); got != "mine:\n" {
+		t.Errorf("Justfile was changed to %q", got)
+	}
+	if got := read(t, filepath.Join(dir, "Justfile.unslop-new")); got != stackJustfile(t) {
+		t.Error("Justfile.unslop-new should be the stack's Justfile")
+	}
+}
+
+func TestStackRerunIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := stackOpts(t, dir)
+	mustRun(t, opts)
+	res := mustRun(t, opts)
+	if res.Added != 0 || res.Merge != 0 {
+		t.Errorf("rerun = %+v, want everything same", res)
+	}
+}
+
+func TestLiteWithStack(t *testing.T) {
+	dir := t.TempDir()
+	opts, out := stackOpts(t, dir)
+	opts.Lite = true
+
+	opts.DryRun = true
+	res := mustRun(t, opts)
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("dry run wrote %d entries", len(entries))
+	}
+	if res.Added != len(liteFiles) {
+		t.Errorf("dry run reported %d to add, want %d", res.Added, len(liteFiles))
+	}
+
+	opts.DryRun = false
+	out.Reset()
+	mustRun(t, opts)
+	if got := len(installedFiles(t, dir)); got != len(liteFiles) {
+		t.Errorf("installed %d files, want %d", got, len(liteFiles))
+	}
+	if read(t, filepath.Join(dir, "Justfile")) != stackJustfile(t) {
+		t.Error("Justfile should be the stack's")
+	}
+	if strings.Contains(out.String(), "Implement the five recipes") || strings.Contains(out.String(), "mise.toml") {
+		t.Errorf("next steps should skip recipes and mise.toml:\n%s", out)
 	}
 }
 

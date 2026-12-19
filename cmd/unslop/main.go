@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
@@ -49,7 +51,8 @@ func newRoot(stdout io.Writer) *cobra.Command {
 }
 
 func newInit(stdout io.Writer) *cobra.Command {
-	var dryRun, noSpecKit, noTools bool
+	var dryRun, noSpecKit, noTools, lite bool
+	var stackName string
 	cmd := &cobra.Command{
 		Use:   "init [dir]",
 		Short: "Add the harness to a repo",
@@ -57,20 +60,31 @@ func newInit(stdout io.Writer) *cobra.Command {
 			"'mise install' when it created mise.toml, and sets up Spec Kit.\n\n" +
 			"It never overwrites: if a file exists and differs, the new version is\n" +
 			"written next to it as <file>.unslop-new for you to merge.",
-		Example: "  unslop init --dry-run\n  unslop init\n  unslop init ../my-repo --no-speckit",
-		Args:    cobra.MaximumNArgs(1),
+		Example: "  unslop init --dry-run\n  unslop init\n  unslop init ../my-repo --no-speckit\n" +
+			"  unslop init --lite\n  unslop init --stack tanstack-start-cloudflare",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := "."
 			if len(args) == 1 {
 				target = args[0]
 			}
+			var stack fs.FS
+			if stackName != "" {
+				var err error
+				if stack, err = unslop.Stack(stackName); err != nil {
+					return err
+				}
+			}
 			_, err := install.Run(install.Options{
 				Target:       target,
 				DryRun:       dryRun,
+				Lite:         lite,
 				SpecKit:      !noSpecKit,
 				Tools:        !noTools,
 				Version:      currentVersion(),
 				Template:     unslop.Template(),
+				Stack:        stack,
+				StackName:    stackName,
 				Constitution: unslop.Constitution,
 				Out:          stdout,
 				Styles:       styles(),
@@ -81,6 +95,8 @@ func newInit(stdout io.Writer) *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what would change, write nothing")
 	cmd.Flags().BoolVar(&noSpecKit, "no-speckit", false, "skip Spec Kit (for tiny repos that won't plan features)")
 	cmd.Flags().BoolVar(&noTools, "no-tools", false, "don't run 'mise install' after writing mise.toml")
+	cmd.Flags().BoolVar(&lite, "lite", false, "install only AGENTS.md, CLAUDE.md, the Justfile and the Stop hook (implies --no-speckit)")
+	cmd.Flags().StringVar(&stackName, "stack", "", "write a Justfile with working recipes for a stack: "+strings.Join(unslop.StackNames(), ", "))
 	return cmd
 }
 

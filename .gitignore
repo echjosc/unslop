@@ -6,3 +6,5 @@ dist/
 # plus Spec Kit's own files if you plan unslop features with it.
 /.claude
 /.specify
+
+.serena/

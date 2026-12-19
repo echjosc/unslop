@@ -1,0 +1,40 @@
+# The unslop command contract, for TanStack Start on Cloudflare Workers with pnpm.
+# Agents use only these recipes, and CI runs `just check`.
+
+# The D1 binding that setup and reset migrate (its d1_databases entry in wrangler.jsonc)
+d1_binding := "DB"
+
+[private]
+default:
+    @just --list
+
+# Install tools and dependencies, then apply local D1 migrations (safe to run repeatedly)
+setup:
+    if [ -f mise.toml ]; then mise install; fi
+    pnpm install
+    @just _migrate-local
+
+# Run the project locally
+dev:
+    pnpm dev
+
+# Reset local state: Wrangler's local storage, then the D1 migrations again
+reset:
+    rm -rf .wrangler/state
+    @just _migrate-local
+
+# Lint, format, typecheck and unit tests. Should take seconds.
+check-fast:
+    pnpm biome check
+    pnpm tsc --noEmit
+    if [ -x node_modules/.bin/vitest ]; then pnpm vitest run; else echo "unslop: Vitest isn't installed, so check-fast skipped unit tests ('just check' fails until it is)." >&2; fi
+
+# Everything CI runs: the fast checks, then the build. Vitest is required here.
+check: check-fast
+    if [ ! -x node_modules/.bin/vitest ]; then echo "unslop: Vitest isn't installed. Add it with: pnpm add -D vitest" >&2; exit 1; fi
+    pnpm build
+
+# Apply D1 migrations locally, only if wrangler.jsonc declares a D1 database
+[private]
+_migrate-local:
+    if grep -qs '"d1_databases"' wrangler.jsonc; then pnpm wrangler d1 migrations apply {{d1_binding}} --local; fi

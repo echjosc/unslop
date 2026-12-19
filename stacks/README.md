@@ -8,6 +8,7 @@ The harness is the same in every repo. What changes per stack is what the five J
 | Frontend apps (React, Vite, WXT) | [frontend.md](frontend.md) |
 | Go services and CLIs | [go.md](go.md) |
 | PHP apps | [php.md](php.md) |
+| TanStack Start on Cloudflare Workers (`unslop init --stack tanstack-start-cloudflare`) | [tanstack-start-cloudflare.md](tanstack-start-cloudflare.md) |
 
 ## Rules that apply to every stack
 

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,10 +23,13 @@ import (
 type Options struct {
 	Target       string    // directory to install into
 	DryRun       bool      // report only, write nothing
+	Lite         bool      // only the rules, Justfile and Stop hook; implies no Spec Kit and no tools
 	SpecKit      bool      // set up Spec Kit and the unslop constitution
 	Tools        bool      // run `mise install` when this run created mise.toml
 	Version      string    // unslop version, recorded in .unslop.json
 	Template     fs.FS     // harness files, rooted at the template folder
+	Stack        fs.FS     // optional stack files: each replaces the template file at its path, or is added
+	StackName    string    // the stack's name, recorded in .unslop.json
 	Constitution string    // unslop constitution; TODO(RATIFICATION_DATE) is replaced
 	Out          io.Writer // progress output
 	Styles       Styles    // optional colors for Out; zero value prints plain text
@@ -61,6 +65,10 @@ func Run(opts Options) (Result, error) {
 	var res Result
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.Lite {
+		opts.SpecKit = false
+		opts.Tools = false // a lite install has no mise.toml
 	}
 	info, err := os.Stat(opts.Target)
 	if err != nil || !info.IsDir() {
@@ -114,17 +122,67 @@ func (opts Options) line(label string, style Style, msg string) {
 	fmt.Fprintf(opts.Out, "  %s %s\n", style.render(fmt.Sprintf("%-7s", label)), msg)
 }
 
-// writeFiles copies every template file into target: add, same, or merge.
+// liteFiles are the only template files a lite install writes.
+var liteFiles = map[string]bool{
+	"AGENTS.md":                      true,
+	"CLAUDE.md":                      true,
+	"Justfile":                       true,
+	".claude/settings.json":          true,
+	".claude/hooks/check-on-stop.sh": true,
+}
+
+// harnessFile is one file to install and the file system it comes from.
+type harnessFile struct {
+	rel    string
+	source fs.FS
+}
+
+// harnessFiles lists the files to install, sorted by path: the template plus
+// the stack, where a stack file replaces the template file at the same path.
+// A lite install keeps only liteFiles.
+func harnessFiles(opts Options) ([]harnessFile, error) {
+	sources := map[string]fs.FS{}
+	collect := func(fsys fs.FS) error {
+		return fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			sources[rel] = fsys
+			return nil
+		})
+	}
+	if err := collect(opts.Template); err != nil {
+		return nil, err
+	}
+	if opts.Stack != nil {
+		if err := collect(opts.Stack); err != nil {
+			return nil, err
+		}
+	}
+	var files []harnessFile
+	for rel, source := range sources {
+		if opts.Lite && !liteFiles[rel] {
+			continue
+		}
+		files = append(files, harnessFile{rel: rel, source: source})
+	}
+	slices.SortFunc(files, func(a, b harnessFile) int { return strings.Compare(a.rel, b.rel) })
+	return files, nil
+}
+
+// writeFiles copies every harness file into target: add, same, or merge.
 // It reports what happened to mise.toml, which decides whether to run mise.
 func writeFiles(opts Options, target string, res *Result) (action, error) {
+	files, err := harnessFiles(opts)
+	if err != nil {
+		return "", err
+	}
 	var miseToml action
-	err := fs.WalkDir(opts.Template, ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		want, err := fs.ReadFile(opts.Template, rel)
+	for _, file := range files {
+		rel := file.rel
+		want, err := fs.ReadFile(file.source, rel)
 		if err != nil {
-			return err
+			return "", err
 		}
 		dest := filepath.Join(target, filepath.FromSlash(rel))
 		mode := fileMode(rel)
@@ -138,10 +196,12 @@ func writeFiles(opts Options, target string, res *Result) (action, error) {
 				miseToml = added
 			}
 			if !opts.DryRun {
-				return writeFile(dest, want, mode)
+				if err := writeFile(dest, want, mode); err != nil {
+					return "", err
+				}
 			}
 		case err != nil:
-			return err
+			return "", err
 		case bytes.Equal(have, want):
 			fmt.Fprintf(opts.Out, "  %s    %s\n", opts.Styles.Same.render("same"), opts.Styles.Same.render(rel))
 			res.Same++
@@ -149,7 +209,9 @@ func writeFiles(opts Options, target string, res *Result) (action, error) {
 				miseToml = same
 			}
 			if !opts.DryRun && mode == 0o755 {
-				return os.Chmod(dest, mode) // keep scripts runnable
+				if err := os.Chmod(dest, mode); err != nil { // keep scripts runnable
+					return "", err
+				}
 			}
 		default:
 			fmt.Fprintf(opts.Out, "  %s   %s  (new version -> %s.unslop-new)\n", opts.Styles.Merge.render("merge"), rel, rel)
@@ -158,12 +220,13 @@ func writeFiles(opts Options, target string, res *Result) (action, error) {
 				miseToml = merged
 			}
 			if !opts.DryRun {
-				return writeFile(dest+".unslop-new", want, mode)
+				if err := writeFile(dest+".unslop-new", want, mode); err != nil {
+					return "", err
+				}
 			}
 		}
-		return nil
-	})
-	return miseToml, err
+	}
+	return miseToml, nil
 }
 
 // fileMode returns the mode to write a template file with. Embedded files
@@ -308,10 +371,12 @@ func withoutDateLine(s string) string {
 type manifest struct {
 	Version string `json:"version"`
 	SpecKit bool   `json:"speckit"`
+	Lite    bool   `json:"lite"`
+	Stack   string `json:"stack"`
 }
 
 func writeManifest(opts Options, target string) error {
-	data, err := json.MarshalIndent(manifest{Version: opts.Version, SpecKit: opts.SpecKit}, "", "  ")
+	data, err := json.MarshalIndent(manifest{Version: opts.Version, SpecKit: opts.SpecKit, Lite: opts.Lite, Stack: opts.StackName}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -331,12 +396,21 @@ func printSummary(opts Options, res Result) {
 	if opts.DryRun {
 		return
 	}
-	fmt.Fprintln(opts.Out, "\n"+opts.Styles.Heading.render("Next steps:"))
-	fmt.Fprintln(opts.Out, "  1. Fill in 'What this repo is' in AGENTS.md.")
-	fmt.Fprintln(opts.Out, "  2. Implement the five recipes in the Justfile (see stacks/ in the unslop repo).")
-	fmt.Fprintln(opts.Out, "  3. Add your stack's tools to mise.toml, then run: just setup && just check")
+	steps := []string{"Fill in 'What this repo is' in AGENTS.md."}
+	if opts.Stack == nil {
+		steps = append(steps, "Implement the five recipes in the Justfile (see stacks/ in the unslop repo).")
+	}
+	if opts.Lite || opts.Stack != nil {
+		steps = append(steps, "Run: just setup && just check")
+	} else {
+		steps = append(steps, "Add your stack's tools to mise.toml, then run: just setup && just check")
+	}
 	if res.SpecKitSkipped {
-		fmt.Fprintln(opts.Out, "  4. After 'just setup', run 'unslop init' again to set up Spec Kit.")
+		steps = append(steps, "After 'just setup', run 'unslop init' again to set up Spec Kit.")
+	}
+	fmt.Fprintln(opts.Out, "\n"+opts.Styles.Heading.render("Next steps:"))
+	for i, step := range steps {
+		fmt.Fprintf(opts.Out, "  %d. %s\n", i+1, step)
 	}
 }
 

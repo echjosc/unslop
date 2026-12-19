@@ -33,3 +33,16 @@ func TestConstitutionHasDatePlaceholder(t *testing.T) {
 		t.Error("constitution must identify itself as the unslop constitution")
 	}
 }
+
+func TestStackNames(t *testing.T) {
+	if got := strings.Join(StackNames(), ","); got != "tanstack-start-cloudflare" {
+		t.Errorf("StackNames() = %q", got)
+	}
+}
+
+func TestUnknownStackListsValidNames(t *testing.T) {
+	_, err := Stack("nope")
+	if err == nil || !strings.Contains(err.Error(), "tanstack-start-cloudflare") {
+		t.Errorf("Stack(nope) error = %v, want it to list valid names", err)
+	}
+}

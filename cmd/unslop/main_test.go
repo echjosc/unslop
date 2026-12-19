@@ -106,3 +106,46 @@ func TestInitOutputHasNoColorWhenNotATerminal(t *testing.T) {
 		t.Errorf("output contains ANSI escape codes:\n%q", out)
 	}
 }
+
+func TestInitUnknownStackListsValidNames(t *testing.T) {
+	dir := t.TempDir()
+	err, _, errOut := runCLI(t, "init", dir, "--stack", "nope")
+	if err == nil || !strings.Contains(err.Error()+errOut, "tanstack-start-cloudflare") {
+		t.Errorf("unknown stack: err %v, stderr %q", err, errOut)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Error("an unknown stack must fail before writing anything")
+	}
+}
+
+func TestInitLiteStackDryRun(t *testing.T) {
+	t.Setenv("UNSLOP_MISE", "")
+	t.Setenv("UNSLOP_SPECIFY", "")
+	dir := t.TempDir()
+	err, out, errOut := runCLI(t, "init", dir, "--lite", "--stack", "tanstack-start-cloudflare", "--dry-run")
+	if err != nil {
+		t.Fatalf("err %v, stderr %s", err, errOut)
+	}
+	if !strings.Contains(out, "unslop: 5 to add") || strings.Contains(out, "speckit") {
+		t.Errorf("want 5 files and no Spec Kit, got:\n%s", out)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Error("dry run wrote files")
+	}
+}
+
+func TestInitRecordsStackInManifest(t *testing.T) {
+	t.Setenv("UNSLOP_MISE", "")
+	t.Setenv("UNSLOP_SPECIFY", "")
+	dir := t.TempDir()
+	if err, _, errOut := runCLI(t, "init", dir, "--stack", "tanstack-start-cloudflare", "--no-speckit", "--no-tools"); err != nil {
+		t.Fatalf("err %v, stderr %s", err, errOut)
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, ".unslop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(manifest), `"stack": "tanstack-start-cloudflare"`) {
+		t.Errorf(".unslop.json should record the stack, got:\n%s", manifest)
+	}
+}

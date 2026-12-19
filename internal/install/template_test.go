@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,181 @@ func TestTemplateJustfileFailsLoudly(t *testing.T) {
 		if !strings.Contains(string(out), "not implemented yet") {
 			t.Errorf("just %s should say it's not implemented, got: %s", recipe, out)
 		}
+	}
+}
+
+func TestStackJustfileHasEveryRecipe(t *testing.T) {
+	requireTools(t, "just")
+	dir := t.TempDir()
+	opts, _ := stackOpts(t, dir)
+	opts.Lite = true
+	mustRun(t, opts)
+	cmd := exec.Command("just", "--summary")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("just --summary: %v %s", err, out)
+	}
+	recipes := strings.Fields(string(out))
+	for _, recipe := range []string{"setup", "dev", "reset", "check-fast", "check"} {
+		if !slices.Contains(recipes, recipe) {
+			t.Errorf("stack Justfile is missing recipe %s, has %v", recipe, recipes)
+		}
+	}
+}
+
+// stackRun is one recipe run with fake pnpm and mise that log their arguments.
+type stackRun struct {
+	pnpm, mise, output string
+	err                error
+}
+
+func runStackRecipe(t *testing.T, dir, recipe string) stackRun {
+	t.Helper()
+	logs := t.TempDir()
+	bin := t.TempDir()
+	for _, tool := range []string{"pnpm", "mise"} {
+		script := "#!/usr/bin/env bash\necho \"$*\" >> \"" + filepath.Join(logs, tool) + "\"\n"
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("just", recipe)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	logged := func(tool string) string {
+		b, _ := os.ReadFile(filepath.Join(logs, tool)) // missing means the tool never ran
+		return string(b)
+	}
+	return stackRun{pnpm: logged("pnpm"), mise: logged("mise"), output: string(out), err: err}
+}
+
+func installStack(t *testing.T, lite bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	opts, _ := stackOpts(t, dir)
+	opts.Lite = lite
+	mustRun(t, opts)
+	return dir
+}
+
+func mustRunStackRecipe(t *testing.T, dir, recipe string) stackRun {
+	t.Helper()
+	run := runStackRecipe(t, dir, recipe)
+	if run.err != nil {
+		t.Fatalf("just %s: %v\n%s", recipe, run.err, run.output)
+	}
+	return run
+}
+
+func TestStackSetupRunsMiseOnlyWithMiseToml(t *testing.T) {
+	requireTools(t, "bash", "just")
+	if run := mustRunStackRecipe(t, installStack(t, false), "setup"); run.mise != "install\n" {
+		t.Errorf("setup with mise.toml ran mise %q, want install", run.mise)
+	}
+	if run := mustRunStackRecipe(t, installStack(t, true), "setup"); run.mise != "" {
+		t.Errorf("setup without mise.toml (lite) ran mise %q", run.mise)
+	}
+}
+
+func TestStackMigratesOnlyWithD1(t *testing.T) {
+	requireTools(t, "bash", "just")
+	dir := installStack(t, true)
+	const migrate = "wrangler d1 migrations apply DB --local"
+
+	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != "install\n" {
+		t.Errorf("setup without wrangler.jsonc ran pnpm %q, want only install", run.pnpm)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(`{ "name": "app" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if run := mustRunStackRecipe(t, dir, "setup"); strings.Contains(run.pnpm, migrate) {
+		t.Errorf("setup without a D1 database ran migrations: %q", run.pnpm)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(`{ "d1_databases": [{ "binding": "DB" }] }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != "install\n"+migrate+"\n" {
+		t.Errorf("setup with D1 ran pnpm %q", run.pnpm)
+	}
+	state := filepath.Join(dir, ".wrangler/state/v3")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if run := mustRunStackRecipe(t, dir, "reset"); run.pnpm != migrate+"\n" {
+		t.Errorf("reset ran pnpm %q, want only migrations", run.pnpm)
+	}
+	if isDir(state) {
+		t.Error("reset should remove .wrangler/state")
+	}
+}
+
+func TestStackD1BindingIsAVariable(t *testing.T) {
+	requireTools(t, "bash", "just")
+	dir := installStack(t, true)
+	justfile := filepath.Join(dir, "Justfile")
+	content := read(t, justfile)
+	if !strings.Contains(content, `d1_binding := "DB"`) {
+		t.Fatal(`Justfile should declare d1_binding := "DB"`)
+	}
+	if err := os.WriteFile(justfile, []byte(strings.Replace(content, `d1_binding := "DB"`, `d1_binding := "MAIN"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(`{ "d1_databases": [] }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if run := mustRunStackRecipe(t, dir, "reset"); run.pnpm != "wrangler d1 migrations apply MAIN --local\n" {
+		t.Errorf("reset ran pnpm %q, want the binding from d1_binding", run.pnpm)
+	}
+}
+
+func installVitest(t *testing.T, dir string) {
+	t.Helper()
+	vitest := filepath.Join(dir, "node_modules/.bin/vitest")
+	if err := os.MkdirAll(filepath.Dir(vitest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vitest, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStackCheckFastSkipsMissingVitestVisibly(t *testing.T) {
+	requireTools(t, "bash", "just")
+	dir := installStack(t, true)
+	run := mustRunStackRecipe(t, dir, "check-fast")
+	if run.pnpm != "biome check\ntsc --noEmit\n" {
+		t.Errorf("check-fast without Vitest ran pnpm %q", run.pnpm)
+	}
+	if !strings.Contains(run.output, "Vitest isn't installed, so check-fast skipped unit tests") {
+		t.Errorf("check-fast should say it skipped Vitest, got:\n%s", run.output)
+	}
+
+	installVitest(t, dir)
+	if run := mustRunStackRecipe(t, dir, "check-fast"); run.pnpm != "biome check\ntsc --noEmit\nvitest run\n" {
+		t.Errorf("check-fast with Vitest ran pnpm %q", run.pnpm)
+	}
+}
+
+func TestStackCheckRequiresVitest(t *testing.T) {
+	requireTools(t, "bash", "just")
+	dir := installStack(t, true)
+	run := runStackRecipe(t, dir, "check")
+	if run.err == nil {
+		t.Error("check must fail while Vitest isn't installed")
+	}
+	if !strings.Contains(run.output, "Add it with: pnpm add -D vitest") {
+		t.Errorf("check should say how to add Vitest, got:\n%s", run.output)
+	}
+	if strings.Contains(run.pnpm, "build") {
+		t.Error("check should fail before building")
+	}
+
+	installVitest(t, dir)
+	want := "biome check\ntsc --noEmit\nvitest run\nbuild\n"
+	if run := mustRunStackRecipe(t, dir, "check"); run.pnpm != want {
+		t.Errorf("check with Vitest ran pnpm %q, want %q", run.pnpm, want)
 	}
 }
 
