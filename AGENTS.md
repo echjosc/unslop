@@ -63,7 +63,7 @@ Scratch space is `.tmp/` (gitignored). Build with `go build -o .tmp/unslop ./cmd
 - **Keep `//go:embed all:template`.** Without `all:`, dotfiles like `.claude/` silently drop out of the binary.
 - **Scripts work on macOS and Linux:** bash 3.2 compatible, no GNU-only flags (`sed -i`, `sed -z`, `readlink -f`, `mapfile`).
 - **Leave only patterns worth copying.** No commented-out code, no workaround comments.
-- **Stop anything you started.**
+- **Stop anything you started, and only that.** Stop it by the process ID you started, never by name (`pkill -f`), because a name match also stops processes the human is running.
 
 ## Report format
 

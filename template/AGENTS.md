@@ -45,7 +45,7 @@ A task is done only when all of these are true:
 - **Use the paved road.** If the repo already has a way to do something, use it. Don't add a second way. If the existing way doesn't fit, ask.
 - **Work only on what you're given, then stop.** That's a whole phase of a `tasks.md`, or specific task IDs. Report when it's done; don't start the next thing.
 - **Tick boxes only when you own the phase.** If you were given a whole phase, you're the only session on the feature: mark each task `[X]` as it's done. If you were given specific task IDs, other sessions may be running in parallel: don't edit `tasks.md`. Either way, never edit `ROADMAP.md`; a human updates it.
-- **Stop anything you started.** Dev servers, watchers and background processes are stopped before you finish.
+- **Stop anything you started, and only that.** Dev servers, watchers and background processes are stopped before you finish. Stop them by the process ID you started, never by name (`pkill -f`), because a name match also stops processes the human is running.
 - **No new dependencies** unless the task allows them. Name any you add, and why, in your report.
 - **Don't edit the harness** (`AGENTS.md`, `CLAUDE.md`, `contracts/`, `.specify/memory/constitution.md`, `.claude/`, the Justfile, CI) unless your task explicitly says to.
 
