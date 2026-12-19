@@ -239,7 +239,7 @@ func TestLiteInstallsOnlyTheCore(t *testing.T) {
 	mustRun(t, opts)
 
 	got := strings.Join(installedFiles(t, dir), " ")
-	want := ".claude/hooks/check-on-stop.sh .claude/settings.json .claude/skills/unslop-verify/bin/devserver.sh AGENTS.md CLAUDE.md Justfile"
+	want := ".claude/hooks/check-on-stop.sh .claude/settings.json .claude/skills/unslop-verify/bin/devserver.sh .claude/skills/unslop-verify/bin/scratch.sh AGENTS.md CLAUDE.md Justfile"
 	if got != want {
 		t.Errorf("lite installed:\n  %s\nwant:\n  %s", got, want)
 	}

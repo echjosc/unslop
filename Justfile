@@ -23,7 +23,7 @@ check-fast:
     test -z "$(gofmt -l .)" || (gofmt -l . && echo "run: gofmt -w ." && exit 1)
     go vet ./...
     go test -short ./...
-    shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh scripts/*.sh
+    shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh template/.claude/skills/unslop-verify/bin/scratch.sh scripts/*.sh
     scripts/check-no-silencing.sh
     scripts/dev-links.sh --check
 
@@ -32,7 +32,7 @@ check:
     test -z "$(gofmt -l .)" || (gofmt -l . && echo "run: gofmt -w ." && exit 1)
     go vet ./...
     go test ./...
-    shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh scripts/*.sh
+    shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh template/.claude/skills/unslop-verify/bin/scratch.sh scripts/*.sh
     scripts/check-no-silencing.sh
     scripts/dev-links.sh --check
     goreleaser check
