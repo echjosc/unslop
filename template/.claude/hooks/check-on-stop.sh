@@ -19,6 +19,16 @@ if git diff --quiet 2>/dev/null && git diff --cached --quiet 2>/dev/null \
   exit 0
 fi
 
+# A fresh project has no checks yet: check-fast is still the unslop placeholder.
+# Blocking then would only burn retries on spec and plan work, so let the agent
+# stop. CI's `just check` keeps failing loudly until the recipes are implemented.
+recipe=$(just --show check-fast 2>/dev/null || true)
+if [[ "$recipe" == *_todo* ]]; then
+  rm -f "$count_file"
+  echo "unslop: check-fast isn't implemented yet, so the Stop hook skipped it." >&2
+  exit 0
+fi
+
 if out=$(just check-fast 2>&1); then
   rm -f "$count_file"
   exit 0

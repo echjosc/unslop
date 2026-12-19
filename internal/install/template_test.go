@@ -128,6 +128,30 @@ func TestHookAllowsStopWithNoChanges(t *testing.T) {
 	}
 }
 
+func TestHookSkipsPlaceholderCheckFast(t *testing.T) {
+	r := newHookRepo(t)
+	justfile, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(r.hook))), "Justfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.write("Justfile", string(justfile))
+	r.write("f.txt", "changed\n")
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		code, stderr := r.stop()
+		if code != 0 {
+			t.Fatalf("attempt %d: exit %d, want 0 while check-fast is a placeholder", attempt, code)
+		}
+		if !strings.Contains(stderr, "isn't implemented yet") {
+			t.Errorf("should say why it skipped, got: %s", stderr)
+		}
+	}
+	entries, _ := os.ReadDir(r.tmp)
+	if len(entries) != 0 {
+		t.Errorf("a skip must not count as a failed attempt, found %d counter files", len(entries))
+	}
+}
+
 func TestHookBlocksWhileCheckFastFails(t *testing.T) {
 	r := newHookRepo(t)
 	r.write("f.txt", "changed\n")
