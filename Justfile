@@ -23,7 +23,7 @@ check-fast:
     test -z "$(gofmt -l .)" || (gofmt -l . && echo "run: gofmt -w ." && exit 1)
     go vet ./...
     go test -short ./...
-    shellcheck template/.claude/hooks/check-on-stop.sh scripts/*.sh
+    shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh scripts/*.sh
     scripts/dev-links.sh --check
 
 # Everything CI runs: the above, plus integration tests (real hook, real Spec Kit), release config, build
@@ -31,7 +31,7 @@ check:
     test -z "$(gofmt -l .)" || (gofmt -l . && echo "run: gofmt -w ." && exit 1)
     go vet ./...
     go test ./...
-    shellcheck template/.claude/hooks/check-on-stop.sh scripts/*.sh
+    shellcheck template/.claude/hooks/check-on-stop.sh template/.claude/skills/unslop-verify/bin/devserver.sh scripts/*.sh
     scripts/dev-links.sh --check
     goreleaser check
     go build -o .tmp/unslop ./cmd/unslop
