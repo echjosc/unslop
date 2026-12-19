@@ -25,4 +25,4 @@ If verifying this kind of change needs a tool that doesn't exist yet, and you ha
 
 ## In your report
 
-Under **Verified by**, list what you ran and what you saw, with the evidence. "Tests pass" alone is not verification.
+Under **Verified by**, list what you ran and what you saw, with the evidence. Include everything your tasks ask for (timings, screenshots, test output) in full. "Tests pass" alone is not verification.

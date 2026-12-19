@@ -43,7 +43,8 @@ A task is done only when all of these are true:
 - **Fix the cause, never the check.** Don't weaken tests, edit lint or test config, add ignore or disable comments, or change shared values to make a check pass. If you can't pass a check honestly, stop and report it.
 - **Leave only patterns worth copying.** No commented-out code. No comments that explain around a bug instead of fixing it. No "temporary" workarounds. Other agents will copy whatever you leave.
 - **Use the paved road.** If the repo already has a way to do something, use it. Don't add a second way. If the existing way doesn't fit, ask.
-- **In a parallel session, don't edit shared tracking files.** Don't tick boxes in `tasks.md` or edit `ROADMAP.md`. Put progress and follow-ups in your report; a human updates them on merge.
+- **Work only on what you're given, then stop.** That's a whole phase of a `tasks.md`, or specific task IDs. Report when it's done; don't start the next thing.
+- **Tick boxes only when you own the phase.** If you were given a whole phase, you're the only session on the feature: mark each task `[X]` as it's done. If you were given specific task IDs, other sessions may be running in parallel: don't edit `tasks.md`. Either way, never edit `ROADMAP.md`; a human updates it.
 - **Stop anything you started.** Dev servers, watchers and background processes are stopped before you finish.
 - **No new dependencies** unless the task allows them. Name any you add, and why, in your report.
 - **Don't edit the harness** (`AGENTS.md`, `CLAUDE.md`, `contracts/`, `.specify/memory/constitution.md`, `.claude/`, the Justfile, CI) unless your task explicitly says to.
@@ -54,7 +55,7 @@ End every task with:
 
 - **Task:** ID and title (for example `specs/003-faq/tasks.md T007`)
 - **Changed:** files, grouped by area
-- **Verified by:** commands you ran, plus the evidence that it works for a user
+- **Verified by:** commands you ran, plus the evidence that it works for a user. Include every piece of evidence your tasks ask for (timings, screenshots, test output) in full.
 - **Not done / deferred:** anything left out, and why
 - **New dependencies:** none, or name + reason
 - **Ladder suggestions:** mistakes you made or saw that a check or rule could prevent next time
