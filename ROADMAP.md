@@ -2,10 +2,10 @@
 
 - scratch.sh: one paved road for scratch files, with no permission prompts
 - scratch.sh follow-ups: shellcheck every .sh automatically, lock the allow rules with a test (allow-listed scripts never run their arguments), document the mise ceiling for scratch projects
+- tanstack-start-cloudflare follow-ups: ship vitest.config.ts, add the Biome first-run step to the notes, mention the config in the "Vitest isn't installed" message
 
 ## Now
 
-- tanstack-start-cloudflare follow-ups: ship vitest.config.ts, add the Biome first-run step to the notes, mention the config in the "Vitest isn't installed" message
 
 
 ## Next
@@ -24,3 +24,4 @@
 - METHOD.md: add verification as its own rung on the correction ladder
 - Check the poteto credits: which ideas come from the talk and which from her written post
 - Pin tool versions (Spec Kit especially) instead of "latest"
+- Weekly scheduled CI job: scaffold a fresh TanStack Start app with the stack and run check-fast, to catch scaffold drift

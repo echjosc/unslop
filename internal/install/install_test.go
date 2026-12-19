@@ -303,11 +303,16 @@ func stackOpts(t *testing.T, dir string) (Options, *bytes.Buffer) {
 
 func stackJustfile(t *testing.T) string {
 	t.Helper()
+	return stackFile(t, "Justfile")
+}
+
+func stackFile(t *testing.T, rel string) string {
+	t.Helper()
 	stack, err := unslop.Stack("tanstack-start-cloudflare")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := fs.ReadFile(stack, "Justfile")
+	b, err := fs.ReadFile(stack, rel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,8 +331,8 @@ func TestStackReplacesJustfile(t *testing.T) {
 	if strings.Contains(justfile, "_todo") {
 		t.Error("a stack Justfile must not contain placeholders")
 	}
-	if res.Added != templateFileCount(t) {
-		t.Errorf("added %d files, want the full template (%d)", res.Added, templateFileCount(t))
+	if want := templateFileCount(t) + 1; res.Added != want {
+		t.Errorf("added %d files, want the full template plus vitest.config.ts (%d)", res.Added, want)
 	}
 	if strings.Contains(out.String(), "Implement the five recipes") {
 		t.Errorf("next steps should skip implementing recipes when a stack is used:\n%s", out)
@@ -444,6 +449,36 @@ func TestStackExistingJustfileIsNeverOverwritten(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(dir, "Justfile.unslop-new")); got != stackJustfile(t) {
 		t.Error("Justfile.unslop-new should be the stack's Justfile")
+	}
+}
+
+// Vitest crashed on a fresh scaffold because it loaded vite.config.ts and its
+// Cloudflare plugin. The stack ships a vitest.config.ts without that plugin.
+func TestStackInstallsVitestConfig(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := stackOpts(t, dir)
+	mustRun(t, opts)
+	got := read(t, filepath.Join(dir, "vitest.config.ts"))
+	if got != stackFile(t, "vitest.config.ts") {
+		t.Error("vitest.config.ts should be the stack's")
+	}
+	if strings.Contains(got, "cloudflare(") {
+		t.Error("vitest.config.ts must not load the Cloudflare plugin")
+	}
+}
+
+func TestStackExistingVitestConfigIsNeverOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "vitest.config.ts"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts, _ := stackOpts(t, dir)
+	mustRun(t, opts)
+	if got := read(t, filepath.Join(dir, "vitest.config.ts")); got != "mine\n" {
+		t.Errorf("vitest.config.ts was changed to %q", got)
+	}
+	if got := read(t, filepath.Join(dir, "vitest.config.ts.unslop-new")); got != stackFile(t, "vitest.config.ts") {
+		t.Error("vitest.config.ts.unslop-new should be the stack's vitest.config.ts")
 	}
 }
 

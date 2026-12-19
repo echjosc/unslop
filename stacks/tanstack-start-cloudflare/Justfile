@@ -27,11 +27,11 @@ reset:
 check-fast:
     pnpm biome check
     pnpm tsc --noEmit
-    if [ -x node_modules/.bin/vitest ]; then pnpm vitest run; else echo "unslop: Vitest isn't installed, so check-fast skipped unit tests ('just check' fails until it is)." >&2; fi
+    if [ -x node_modules/.bin/vitest ]; then pnpm vitest run; else echo "unslop: Vitest isn't installed, so check-fast skipped unit tests ('just check' fails until it is). Add it with: pnpm add -D vitest, and keep vitest.config.ts." >&2; fi
 
 # Everything CI runs: the fast checks, then the build. Vitest is required here.
 check: check-fast
-    if [ ! -x node_modules/.bin/vitest ]; then echo "unslop: Vitest isn't installed. Add it with: pnpm add -D vitest" >&2; exit 1; fi
+    if [ ! -x node_modules/.bin/vitest ]; then echo "unslop: Vitest isn't installed. Add it with: pnpm add -D vitest, and keep vitest.config.ts: it runs unit tests without the Cloudflare plugin, which crashes Vitest." >&2; exit 1; fi
     pnpm build
 
 # Apply D1 migrations locally, only if wrangler.jsonc declares a D1 database
