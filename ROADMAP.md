@@ -9,6 +9,7 @@
 - tanstack-start-cloudflare: `just db-query "<sql>"` opening the local D1 SQLite file with sqlite3 -readonly, so agents can inspect data without approval and without write access (needed in tripmates 002 and 003)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
+- Template AGENTS.md and the verify skill: a break-it check must keep the code compiling and name the test expected to fail; plans and quickstarts must write break-it steps that way (tripmates 001 and 003 both had naive "set X to false" steps caught by the type checker before any test ran)
 
 ## Later
 
