@@ -23,6 +23,7 @@
 - Weekly scheduled CI job: scaffold a fresh TanStack Start app with the stack and run check-fast, to catch scaffold drift
 - browser.sh: fill support for <select>
 - browser.sh: match request bodies (e.g. GraphQL operationName)
+- Codex support: generate .codex/ (hooks.json, reviewer agent) from the template, like .claude/
 
 ## Done
 
