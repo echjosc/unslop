@@ -1,6 +1,5 @@
 ## Now
 
-- Browser tool fixes from tripmates 002: fill works on date/time inputs and fails loudly when a value doesn't stick; <select> support; browser.sh runs the version pinned in mise.toml → release v0.4.1
 - update phase 6 (docs/update.md): one plan-then-apply engine for init and update; no specify-cli line in mise.toml under --no-speckit; template settings deny `git add`
 
 ## Next
@@ -27,6 +26,7 @@
 - Codex support: generate .codex/ (hooks.json, reviewer agent) from the template, like .claude/
 - browser.sh engine: if chromedp gaps keep appearing (date inputs were the first), swap the engine to Playwright while keeping the scenario/evidence/check layer
 - .goreleaser.yaml: filter "^owner:" commits out of release changelogs
+- browser.sh: set range/color inputs; error message points checkboxes and radios to click
 
 ## Done
 
@@ -38,3 +38,4 @@
 - Template fixes from tripmates 001: deny just dev and .dev.vars, tracked-secret checks, reviewer runs devserver.sh, owner: commits (2026-12-19)
 - Browser verification tool: browser.sh + `unslop browse` (run, show, rerun) with chromedp, Chrome per viewport, hydration waits, intercepts, expect_requests, phone checks, console errors, evidence in the git dir; reviewer checks run ids and hashes (2026-12-19)
 - unslop update: ownership classes, hashes in .unslop.json, AGENTS.md unslop block, Justfile importing .unslop/recipes.just, settings and mise merges, legacy migration for v0.1.0–v0.3.0; verified on a clone of tripmates (2026-12-20)
+- Browser tool fixes from tripmates 002: fill works on date/time inputs and fails loudly when a value doesn't stick; <select> support; browser.sh runs the version pinned in mise.toml → release v0.4.1 (2026-12-20)
