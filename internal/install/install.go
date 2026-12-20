@@ -401,6 +401,8 @@ func printSummary(opts Options, res Result) {
 	steps := []string{"Fill in 'What this repo is' in AGENTS.md."}
 	if opts.Stack == nil {
 		steps = append(steps, "Implement the five recipes in the Justfile (see stacks/ in the unslop repo).")
+	} else {
+		steps = append(steps, "Follow the first-run notes for "+opts.StackName+": "+stackFirstRunURL(opts.StackName))
 	}
 	if opts.Lite || opts.Stack != nil {
 		steps = append(steps, "Run: just setup && just check")
@@ -415,6 +417,12 @@ func printSummary(opts Options, res Result) {
 	for i, step := range steps {
 		fmt.Fprintf(opts.Out, "  %d. %s\n", i+1, step)
 	}
+}
+
+// stackFirstRunURL links to the "First run on a fresh scaffold" section of a
+// stack's notes, stacks/<name>.md in the unslop repo.
+func stackFirstRunURL(stackName string) string {
+	return "https://github.com/echjosc/unslop/blob/main/stacks/" + stackName + ".md#first-run-on-a-fresh-scaffold"
 }
 
 // commandFromEnv returns the command to run for a tool: the path in the env

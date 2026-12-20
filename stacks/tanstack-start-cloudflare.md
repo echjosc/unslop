@@ -10,7 +10,8 @@ d1_binding := "DB"
 setup:
     if [ -f mise.toml ]; then mise install; fi
     pnpm install
-    @just _migrate-local      # pnpm wrangler d1 migrations apply {{d1_binding}} --local, if wrangler.jsonc declares a D1 database
+    pnpm wrangler types       # worker-configuration.d.ts: types for your bindings
+    @just _migrate-local      # pnpm wrangler d1 migrations apply {{d1_binding}} --local, if wrangler.jsonc declares a D1 database and migrations/ exists
 
 dev:
     pnpm dev
@@ -21,45 +22,118 @@ reset:
 
 check-fast:
     pnpm biome check
+    pnpm vite build --logLevel warn   # the build; also regenerates src/routeTree.gen.ts, so new route files typecheck
     pnpm tsc --noEmit
-    pnpm vitest run           # skipped, with a message, while Vitest isn't installed
+    pnpm vitest run           # skipped, with a message, while Vitest isn't installed; fails while there are no test files
 
 check: check-fast
-    # fails while Vitest isn't installed
-    pnpm build
+    # fails while Vitest isn't installed; check-fast already built the app
 ```
 
 Set `d1_binding` at the top of the Justfile to your D1 binding's name if it isn't `DB`.
+
+`check-fast` regenerates the route tree with `vite build` because TanStack Router's CLI (`tsr generate`) writes a route tree without TanStack Start's `Register` block, so it can't stand in for the Start plugin. On a fresh app the build takes about two seconds.
 
 The stack also adds `vitest.config.ts`, which runs unit tests without the Cloudflare plugin. Vitest loads `vite.config.ts` otherwise, and the plugin crashes it with "depsOptimizer is required in dev mode". Its `resolve.tsconfigPaths` option needs Vite 8.
 
 ## First run on a fresh scaffold
 
-Start the app with TanStack's CLI, which is the scaffold this stack is verified against:
+Start the app with TanStack's CLI, which is the scaffold this stack is verified against. Solid works as well as React: use `--framework Solid`.
 
 ```sh
 pnpm dlx @tanstack/cli@latest create my-app --framework React --package-manager pnpm --deployment cloudflare --toolchain biome --no-git --non-interactive
 cd my-app && git init
+unslop init --stack tanstack-start-cloudflare
 ```
 
 Cloudflare's create command (`pnpm create cloudflare --framework=tanstack-start`) doesn't include Biome with its defaults, so `just check-fast` can't run on it.
 
-The fresh app fails `pnpm biome check` before you change anything: its `biome.json` is for an older Biome than the one it installs, and the generated files aren't formatted to it. Fix both:
+Keep Cloudflare's local secrets out of git. They live in `.dev.vars` (and `.dev.vars.<environment>`), which the scaffold's `.gitignore` doesn't cover:
 
 ```sh
-pnpm biome migrate --write   # update biome.json to the installed Biome
+echo '.dev.vars*' >> .gitignore
+```
+
+### Biome
+
+The fresh app fails `pnpm biome check` before you change anything: the generated files aren't formatted to its Biome config, and on React its `biome.json` is also for an older Biome than the one it installs. Fix both:
+
+```sh
+pnpm biome migrate --write   # update biome.json to the installed Biome ("no migration needed" is fine)
 pnpm biome check --write     # apply formatting and import order
 ```
 
-One error remains: `lint/security/noDangerouslySetInnerHtml` on the theme script in `src/routes/__root.tsx`. The script sets the light or dark theme before the page paints, so removing it isn't free. Decide how to handle it; `just check-fast` fails until you do.
+One error remains in `src/routes/__root.tsx`, and it depends on the framework:
 
-Then add Vitest, which `just check` requires:
+- **React:** `lint/security/noDangerouslySetInnerHtml` on the theme script. The script sets the light or dark theme before the page paints, so removing it isn't free. Decide how to handle it; `just check-fast` fails until you do.
+- **Solid:** `lint/a11y/useHtmlLang`: the `<html>` element has no `lang`. Give it your app's language, such as `<html lang="en">`.
+
+### Types
+
+`wrangler types` suggests `@types/node`; add it only if tsc can't find Node types:
+
+```sh
+pnpm add -D @types/node
+```
+
+### Vitest
+
+Add Vitest, which `just check` requires:
 
 ```sh
 pnpm add -D vitest
 ```
 
+There are no tests until the first feature adds them, so `just check-fast` and `just check` fail with "no tests yet" until then. That's on purpose: don't add a placeholder test to turn them green.
+
+On Solid, component tests need Solid's Vite plugin in `vitest.config.ts` (`vite-plugin-solid`, which the scaffold already installs), or Vitest fails to parse their JSX. The plugin runs tests in jsdom, so add it too, or every Vitest run fails with "Cannot find dependency 'jsdom'":
+
+```sh
+pnpm add -D jsdom
+```
+
+```ts
+import solid from "vite-plugin-solid";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+	plugins: [solid()],
+	resolve: { tsconfigPaths: true },
+});
+```
+
 For tests that need the Workers runtime (bindings, D1, KV), use `@cloudflare/vitest-pool-workers` instead of plain Vitest.
+
+### TanStack's skills for agents
+
+TanStack ships agent skills inside its packages. A scaffold run interactively adds a TanStack Intent block to `AGENTS.md` that tells agents to load them through `@tanstack/intent`, which isn't installed. Replace that block (or, if the scaffold didn't write one, add this section) with direct paths to the skills. These paths are the same for React and Solid:
+
+```md
+## TanStack skills
+
+Read the relevant SKILL.md before working on routing or server code:
+
+- Start (server functions, middleware, server routes, execution model, deployment):
+  node_modules/.pnpm/node_modules/@tanstack/start-client-core/skills/start-core/SKILL.md,
+  and its subfolders, such as
+  node_modules/.pnpm/node_modules/@tanstack/start-client-core/skills/start-core/server-functions/SKILL.md
+- Router (data loading, navigation, search and path params, type safety, SSR):
+  node_modules/.pnpm/node_modules/@tanstack/router-core/skills/router-core/SKILL.md,
+  and its subfolders in node_modules/.pnpm/node_modules/@tanstack/router-core/skills/router-core/
+```
+
+### D1
+
+To add a D1 database, first check which Cloudflare account Wrangler is logged in to, since the database is created there:
+
+```sh
+pnpm wrangler whoami
+pnpm wrangler d1 create <name>
+```
+
+Let Wrangler add the database to `wrangler.jsonc`. Name the binding `DB`, or set `d1_binding` in the Justfile to the name you choose. When it asks whether to connect to the remote resource for local development, answer N: local dev and `just reset` should use local state, not your real database.
+
+Then run `just setup`. It regenerates the binding types, and it applies migrations once `migrations/` exists; create the first one with `pnpm wrangler d1 migrations create DB <name>`.
 
 ## Checks worth adding early
 

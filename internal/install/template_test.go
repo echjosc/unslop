@@ -69,6 +69,7 @@ func TestStackJustfileHasEveryRecipe(t *testing.T) {
 }
 
 // stackRun is one recipe run with fake pnpm and mise that log their arguments.
+// The fake `pnpm vitest list` prints the *.test.ts files in the repo, like Vitest.
 type stackRun struct {
 	pnpm, mise, output string
 	err                error
@@ -80,6 +81,9 @@ func runStackRecipe(t *testing.T, dir, recipe string) stackRun {
 	bin := t.TempDir()
 	for _, tool := range []string{"pnpm", "mise"} {
 		script := "#!/usr/bin/env bash\necho \"$*\" >> \"" + filepath.Join(logs, tool) + "\"\n"
+		if tool == "pnpm" {
+			script += "if [ \"$1 $2\" = \"vitest list\" ]; then find . -name '*.test.ts' -not -path './node_modules/*'; fi\n"
+		}
 		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -123,31 +127,52 @@ func TestStackSetupRunsMiseOnlyWithMiseToml(t *testing.T) {
 	}
 }
 
-func TestStackMigratesOnlyWithD1(t *testing.T) {
+func TestStackSetupGeneratesWranglerTypes(t *testing.T) {
+	requireTools(t, "bash", "just")
+	if run := mustRunStackRecipe(t, installStack(t, true), "setup"); run.pnpm != "install\nwrangler types\n" {
+		t.Errorf("setup ran pnpm %q, want install then wrangler types", run.pnpm)
+	}
+}
+
+func writeRepoFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	path := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStackMigratesOnlyWithD1AndMigrations(t *testing.T) {
 	requireTools(t, "bash", "just")
 	dir := installStack(t, true)
-	const migrate = "wrangler d1 migrations apply DB --local"
+	const setup = "install\nwrangler types\n"
+	const migrate = "wrangler d1 migrations apply DB --local\n"
 
-	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != "install\n" {
-		t.Errorf("setup without wrangler.jsonc ran pnpm %q, want only install", run.pnpm)
+	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != setup {
+		t.Errorf("setup without wrangler.jsonc ran pnpm %q, want no migrations", run.pnpm)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(`{ "name": "app" }`), 0o644); err != nil {
-		t.Fatal(err)
+	writeRepoFile(t, dir, "wrangler.jsonc", `{ "name": "app" }`)
+	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != setup {
+		t.Errorf("setup without a D1 database ran pnpm %q, want no migrations", run.pnpm)
 	}
-	if run := mustRunStackRecipe(t, dir, "setup"); strings.Contains(run.pnpm, migrate) {
-		t.Errorf("setup without a D1 database ran migrations: %q", run.pnpm)
+	// A new project declares D1 before writing its first migration, and
+	// migrating then failed setup because migrations/ didn't exist.
+	writeRepoFile(t, dir, "wrangler.jsonc", `{ "d1_databases": [{ "binding": "DB" }] }`)
+	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != setup {
+		t.Errorf("setup with D1 but no migrations/ ran pnpm %q, want no migrations", run.pnpm)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(`{ "d1_databases": [{ "binding": "DB" }] }`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != "install\n"+migrate+"\n" {
-		t.Errorf("setup with D1 ran pnpm %q", run.pnpm)
+	writeRepoFile(t, dir, "migrations/0001_init.sql", "")
+	if run := mustRunStackRecipe(t, dir, "setup"); run.pnpm != setup+migrate {
+		t.Errorf("setup with D1 and migrations/ ran pnpm %q", run.pnpm)
 	}
 	state := filepath.Join(dir, ".wrangler/state/v3")
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if run := mustRunStackRecipe(t, dir, "reset"); run.pnpm != migrate+"\n" {
+	if run := mustRunStackRecipe(t, dir, "reset"); run.pnpm != migrate {
 		t.Errorf("reset ran pnpm %q, want only migrations", run.pnpm)
 	}
 	if isDir(state) {
@@ -166,9 +191,8 @@ func TestStackD1BindingIsAVariable(t *testing.T) {
 	if err := os.WriteFile(justfile, []byte(strings.Replace(content, `d1_binding := "DB"`, `d1_binding := "MAIN"`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(`{ "d1_databases": [] }`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeRepoFile(t, dir, "wrangler.jsonc", `{ "d1_databases": [] }`)
+	writeRepoFile(t, dir, "migrations/0001_init.sql", "")
 	if run := mustRunStackRecipe(t, dir, "reset"); run.pnpm != "wrangler d1 migrations apply MAIN --local\n" {
 		t.Errorf("reset ran pnpm %q, want the binding from d1_binding", run.pnpm)
 	}
@@ -185,11 +209,15 @@ func installVitest(t *testing.T, dir string) {
 	}
 }
 
+// Every check-fast regenerates the route tree before tsc: a new route file
+// isn't in src/routeTree.gen.ts until it's regenerated, so tsc failed on it.
+const checkFastBeforeTests = "biome check\nvite build --logLevel warn\ntsc --noEmit\n"
+
 func TestStackCheckFastSkipsMissingVitestVisibly(t *testing.T) {
 	requireTools(t, "bash", "just")
 	dir := installStack(t, true)
 	run := mustRunStackRecipe(t, dir, "check-fast")
-	if run.pnpm != "biome check\ntsc --noEmit\n" {
+	if run.pnpm != checkFastBeforeTests {
 		t.Errorf("check-fast without Vitest ran pnpm %q", run.pnpm)
 	}
 	if !strings.Contains(run.output, "Vitest isn't installed, so check-fast skipped unit tests") {
@@ -197,8 +225,29 @@ func TestStackCheckFastSkipsMissingVitestVisibly(t *testing.T) {
 	}
 
 	installVitest(t, dir)
-	if run := mustRunStackRecipe(t, dir, "check-fast"); run.pnpm != "biome check\ntsc --noEmit\nvitest run\n" {
+	writeRepoFile(t, dir, "src/example.test.ts", "")
+	if run := mustRunStackRecipe(t, dir, "check-fast"); run.pnpm != checkFastBeforeTests+"vitest list --filesOnly\nvitest run\n" {
 		t.Errorf("check-fast with Vitest ran pnpm %q", run.pnpm)
+	}
+}
+
+const noTestsMessage = "unslop: no tests yet: the first feature should add them."
+
+func TestStackCheckFastFailsClearlyWithNoTests(t *testing.T) {
+	requireTools(t, "bash", "just")
+	dir := installStack(t, true)
+	installVitest(t, dir)
+	for _, recipe := range []string{"check-fast", "check"} {
+		run := runStackRecipe(t, dir, recipe)
+		if run.err == nil {
+			t.Errorf("%s must fail while there are no test files", recipe)
+		}
+		if !strings.Contains(run.output, noTestsMessage) {
+			t.Errorf("%s should say there are no tests yet, got:\n%s", recipe, run.output)
+		}
+		if strings.Contains(run.pnpm, "vitest run") {
+			t.Errorf("%s should stop before running Vitest, ran pnpm %q", recipe, run.pnpm)
+		}
 	}
 }
 
@@ -212,12 +261,11 @@ func TestStackCheckRequiresVitest(t *testing.T) {
 	if !strings.Contains(run.output, "Add it with: pnpm add -D vitest") {
 		t.Errorf("check should say how to add Vitest, got:\n%s", run.output)
 	}
-	if strings.Contains(run.pnpm, "build") {
-		t.Error("check should fail before building")
-	}
 
 	installVitest(t, dir)
-	want := "biome check\ntsc --noEmit\nvitest run\nbuild\n"
+	writeRepoFile(t, dir, "src/example.test.ts", "")
+	// check-fast's vite build is the build, so check doesn't build again.
+	want := checkFastBeforeTests + "vitest list --filesOnly\nvitest run\n"
 	if run := mustRunStackRecipe(t, dir, "check"); run.pnpm != want {
 		t.Errorf("check with Vitest ran pnpm %q, want %q", run.pnpm, want)
 	}

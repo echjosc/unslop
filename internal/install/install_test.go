@@ -298,6 +298,7 @@ func stackOpts(t *testing.T, dir string) (Options, *bytes.Buffer) {
 		t.Fatal(err)
 	}
 	opts.Stack = stack
+	opts.StackName = "tanstack-start-cloudflare"
 	return opts, out
 }
 
@@ -336,6 +337,10 @@ func TestStackReplacesJustfile(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "Implement the five recipes") {
 		t.Errorf("next steps should skip implementing recipes when a stack is used:\n%s", out)
+	}
+	firstRun := "Follow the first-run notes for tanstack-start-cloudflare: https://github.com/echjosc/unslop/blob/main/stacks/tanstack-start-cloudflare.md#first-run-on-a-fresh-scaffold"
+	if !strings.Contains(out.String(), firstRun) {
+		t.Errorf("next steps should link to the stack's first-run notes:\n%s", out)
 	}
 }
 

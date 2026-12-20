@@ -8,10 +8,11 @@ d1_binding := "DB"
 default:
     @just --list
 
-# Install tools and dependencies, then apply local D1 migrations (safe to run repeatedly)
+# Install tools and dependencies, generate binding types, then apply local D1 migrations (safe to run repeatedly)
 setup:
     if [ -f mise.toml ]; then mise install; fi
     pnpm install
+    pnpm wrangler types
     @just _migrate-local
 
 # Run the project locally
@@ -23,18 +24,25 @@ reset:
     rm -rf .wrangler/state
     @just _migrate-local
 
-# Lint, format, typecheck and unit tests. Should take seconds.
+# Lint, format, build, typecheck and unit tests. Should take seconds.
+# vite build is the production build, and it regenerates src/routeTree.gen.ts so new route files typecheck. The router CLI (tsr generate) leaves out TanStack Start's Register block, so it can't.
 check-fast:
     pnpm biome check
+    pnpm vite build --logLevel warn
     pnpm tsc --noEmit
-    if [ -x node_modules/.bin/vitest ]; then pnpm vitest run; else echo "unslop: Vitest isn't installed, so check-fast skipped unit tests ('just check' fails until it is). Add it with: pnpm add -D vitest, and keep vitest.config.ts." >&2; fi
+    if [ -x node_modules/.bin/vitest ]; then just _unit-tests; else echo "unslop: Vitest isn't installed, so check-fast skipped unit tests ('just check' fails until it is). Add it with: pnpm add -D vitest, and keep vitest.config.ts." >&2; fi
 
-# Everything CI runs: the fast checks, then the build. Vitest is required here.
+# Everything CI runs: the fast checks, which include the build. Vitest is required here.
 check: check-fast
     if [ ! -x node_modules/.bin/vitest ]; then echo "unslop: Vitest isn't installed. Add it with: pnpm add -D vitest, and keep vitest.config.ts: it runs unit tests without the Cloudflare plugin, which crashes Vitest." >&2; exit 1; fi
-    pnpm build
 
-# Apply D1 migrations locally, only if wrangler.jsonc declares a D1 database
+# Run unit tests, failing with a clear message while there are none
+[private]
+_unit-tests:
+    @test_files=$(pnpm vitest list --filesOnly) && if [ -z "$test_files" ]; then echo "unslop: no tests yet: the first feature should add them. Vitest found no test files, so check-fast and check fail until it does." >&2; exit 1; fi
+    pnpm vitest run
+
+# Apply D1 migrations locally, only if wrangler.jsonc declares a D1 database and migrations/ exists
 [private]
 _migrate-local:
-    if grep -qs '"d1_databases"' wrangler.jsonc; then pnpm wrangler d1 migrations apply {{d1_binding}} --local; fi
+    if grep -qs '"d1_databases"' wrangler.jsonc && [ -d migrations ]; then pnpm wrangler d1 migrations apply {{d1_binding}} --local; fi

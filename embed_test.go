@@ -80,3 +80,18 @@ func TestUnknownStackListsValidNames(t *testing.T) {
 		t.Errorf("Stack(nope) error = %v, want it to list valid names", err)
 	}
 }
+
+// unslop init links each stack's next steps to this heading's anchor
+// (#first-run-on-a-fresh-scaffold), so renaming it breaks the link.
+func TestEveryStackHasFirstRunNotes(t *testing.T) {
+	for _, name := range StackNames() {
+		notes, err := fs.ReadFile(stacksFS, "stacks/"+name+".md")
+		if err != nil {
+			t.Errorf("stack %s has no notes: %v", name, err)
+			continue
+		}
+		if !strings.Contains(string(notes), "\n## First run on a fresh scaffold\n") {
+			t.Errorf("stacks/%s.md needs a '## First run on a fresh scaffold' section", name)
+		}
+	}
+}
