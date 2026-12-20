@@ -29,9 +29,28 @@ Write the scenario into a scratch folder (`scratch.sh new <name>`). It's JSON, a
 ```
 
 - **Viewports:** `"phone"` is 375x812 with mobile emulation and touch; a number is a desktop width (800 high). Each viewport runs every step in a fresh browser context.
-- **Steps:** each has one action. `goto` takes a path on the dev server, never a full URL. `fill` and `click` find an element by exactly one of `selector` (CSS), `label` (a `<label>`'s text or an `aria-label`) or `text` (a button's or link's text); `fill` replaces the field's value. `wait_for` takes a `path` (`*` matches one segment) or `text`. `screenshot` saves `<name>.png`. Waits default to 10s; set `timeout_ms` to change one. A failed step stops that viewport.
+- **Steps:** each has one action. `goto` takes a path on the dev server, never a full URL. `fill` and `click` find an element by exactly one of `selector` (CSS), `label` (a `<label>`'s text or an `aria-label`) or `text` (a button's or link's text); `fill` replaces the field's value. `click` takes `"clicks": 2` (or 3) to click again at once, like a user double-clicking: it doesn't wait for the element again, so a button that disabled itself ignores the extra click. `wait_for` takes a `path` (`*` matches one segment) or `text`. `screenshot` saves `<name>.png`. Waits default to 10s; set `timeout_ms` to change one. A failed step stops that viewport.
 - **Checks at phone width,** after every `goto` and `wait_for` and at the end: the page has `<meta name="viewport" content="width=device-width, ...">`, and it doesn't scroll sideways. A sideways-scroll failure names the widest element that sticks out.
-- **Evidence** goes in `unslop-evidence/<run-id>/` in the git dir (`git rev-parse --git-common-dir`), shared by every worktree and never committed. Each viewport has a folder with `page.txt`, `final.png` and your screenshots; `run.json` holds the scenario, the git commit and whether the tree was dirty, the Chrome version, each step and check, console errors and uncaught exceptions, and a sha256 for every file. The tool prints the folder and the hashes: put them in your report.
+- **Requests:** `intercept` and `expect_requests` pick requests to the dev server by `path` (`*` matches one segment), and optionally `method` and `contains`. `contains` is text the path or query must hold after URL decoding; path segments and query values that are base64 or base64url text are decoded too, so it can find a function name inside an RPC framework's encoded URL.
+  - `intercept` changes matching requests in every viewport: `delay_ms` holds each one that long (up to 60000) before it goes to the server, and `status` with an optional `body` answers it without the server (JSON bodies are sent as `application/json`, others as text). Give either or both. The first intercept that matches a request handles it. An intercept that matches nothing fails the run, because the scenario then tests nothing.
+  - `expect_requests` fails the run unless exactly `count` matching requests were made at each viewport, counted after the requests still in flight finish.
+  - To find the match for a request, run the scenario once without it and read `"requests"` in run.json: every page load, fetch and XHR to the dev server, with its method, path, status, and `decoded`, the text of the base64 parts of its URL. Pick the path pattern and a word from `decoded` (like the function's name) for `contains`.
+
+  ```json
+  {
+    "viewports": ["phone", 1280],
+    "steps": [
+      {"goto": "/trips/new"},
+      {"click": {"text": "Create trip", "clicks": 2}},
+      {"wait_for": {"text": "Trip created"}}
+    ],
+    "intercept": [{"method": "POST", "path": "/api/trips", "delay_ms": 1500}],
+    "expect_requests": [{"method": "POST", "path": "/api/trips", "count": 1}]
+  }
+  ```
+
+  That checks a slow save can't be submitted twice. To see the error state, answer instead: `{"path": "/api/trips", "status": 500, "body": "{\"error\": \"down\"}"}`, then `wait_for` the error text.
+- **Evidence** goes in `unslop-evidence/<run-id>/` in the git dir (`git rev-parse --git-common-dir`), shared by every worktree and never committed. Each viewport has a folder with `page.txt`, `final.png` and your screenshots; `run.json` holds the scenario, the git commit and whether the tree was dirty, the Chrome version, each step and check, the requests, console errors and uncaught exceptions (including those that arrive while the last requests finish), and a sha256 for every file. The tool prints the folder and the hashes: put them in your report.
 
 ## Adding tools
 

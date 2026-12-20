@@ -13,12 +13,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests run real headless Chrome against fixtureApp. They skip with
-// -short or when no Chrome is installed.
+// -short, and without Chrome except in CI (see requireChrome).
 
 const head = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>fixture</title></head><body>`
 
@@ -51,7 +53,49 @@ func fixtureApp() http.Handler {
 	mux.HandleFunc("GET /no-meta", page(`<!doctype html><html><head><title>x</title></head><body><p>no meta</p></body></html>`))
 	mux.HandleFunc("GET /wide", page(head+`<div id="wide" class="banner" style="width:500px">wide</div></body></html>`))
 	mux.HandleFunc("GET /scroller", page(head+`<div style="overflow-x:auto"><div id="inner" style="width:900px">table</div></div></body></html>`))
+	// /guarded disables its button while the request is out; /unguarded
+	// doesn't, so a double click there creates two trips.
+	for _, name := range []string{"guarded", "unguarded"} {
+		mux.HandleFunc("GET /"+name, page(head+`
+		<form id="f"><button type="submit">Create trip</button></form>
+		<p id="status"></p>
+		<script>
+			const guarded = location.pathname === "/guarded";
+			const button = document.querySelector("button");
+			document.getElementById("f").addEventListener("submit", async (event) => {
+				event.preventDefault();
+				if (guarded) button.disabled = true;
+				const res = await fetch("/api/trips", {method: "POST", body: "{}"});
+				document.getElementById("status").textContent = res.ok ? "Created" : "Couldn't create the trip: " + await res.text();
+				if (guarded) button.disabled = false;
+			});
+		</script></body></html>`))
+	}
+	mux.HandleFunc("POST /api/trips", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"ok": true}`)
+	})
+	// /late asks for something that answers 404 only after the steps are done.
+	mux.HandleFunc("GET /late", page(head+`<p>late</p><script>fetch("/late-missing");</script></body></html>`))
+	mux.HandleFunc("GET /late-missing", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(time.Second)
+		http.NotFound(w, nil)
+	})
 	return mux
+}
+
+// requireChrome returns the Chrome to test with. Without one, a test skips,
+// except in CI, where it fails: a green CI run must mean the browser tests ran.
+func requireChrome(t testing.TB) string {
+	t.Helper()
+	chrome, err := FindChrome(os.Getenv("UNSLOP_CHROME"))
+	if err == nil {
+		return chrome
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatalf("CI is set, so the browser tests must run, but: %v", err)
+	}
+	t.Skipf("no Chrome: %v", err)
+	return ""
 }
 
 type run struct {
@@ -66,9 +110,7 @@ func runScenario(t *testing.T, scenario string) run {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	if _, err := FindChrome(""); err != nil {
-		t.Skipf("no Chrome: %v", err)
-	}
+	chrome := requireChrome(t)
 	server := httptest.NewServer(fixtureApp())
 	t.Cleanup(server.Close)
 	repo := gitRepo(t)
@@ -77,7 +119,7 @@ func runScenario(t *testing.T, scenario string) run {
 	writeFile(t, path, scenario)
 
 	var out bytes.Buffer
-	dir, err := Run(context.Background(), Options{Dir: repo, URL: server.URL, Scenario: path, Version: "test", Out: &out})
+	dir, err := Run(context.Background(), Options{Dir: repo, URL: server.URL, Scenario: path, Chrome: chrome, Version: "test", Out: &out})
 	r := run{dir: dir, out: out.String(), err: err}
 	if dir == "" {
 		t.Fatalf("no evidence written: %v\n%s", err, r.out)
@@ -247,6 +289,143 @@ func TestRunStopsAtAFailedStepAndKeepsEvidence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.dir, "1280", "final.png")); err != nil {
 		t.Errorf("no final screenshot after a failed step: %v", err)
+	}
+}
+
+func TestRunCountsADoubleClickedRequest(t *testing.T) {
+	scenario := func(page string) string {
+		return `{
+			"viewports": ["phone", 1280],
+			"steps": [
+				{"goto": "/` + page + `"},
+				{"click": {"text": "Create trip", "clicks": 2}},
+				{"wait_for": {"text": "Created"}}
+			],
+			"intercept": [{"method": "POST", "path": "/api/trips", "delay_ms": 1000}],
+			"expect_requests": [{"method": "POST", "path": "/api/trips", "count": 1}]
+		}`
+	}
+
+	r := runScenario(t, scenario("guarded"))
+	if r.err != nil {
+		t.Fatalf("a button that disables itself sent more than one request: %v\n%s", r.err, r.out)
+	}
+	for _, name := range []string{"phone", "1280"} {
+		if c := r.check(t, name, "expect_requests", "POST /api/trips"); !c.OK || c.Detail != "1 matched, want 1" {
+			t.Errorf("%s: expect_requests = %+v", name, c)
+		}
+		if c := r.check(t, name, "intercept", "POST /api/trips"); !c.OK {
+			t.Errorf("%s: intercept = %+v", name, c)
+		}
+		var listed []string
+		for _, req := range r.viewport(t, name).Requests {
+			listed = append(listed, fmt.Sprintf("%s %s %s %d %s", req.Type, req.Method, req.Path, req.Status, req.Intercepted))
+		}
+		want := []string{"Document GET /guarded 200 ", "Fetch POST /api/trips 200 delayed 1000ms by intercept 1"}
+		if strings.Join(listed, "|") != strings.Join(want, "|") {
+			t.Errorf("%s: requests in run.json:\n got  %q\n want %q", name, listed, want)
+		}
+	}
+
+	r = runScenario(t, scenario("unguarded"))
+	if exitCode(r.err) != ExitFailed {
+		t.Fatalf("exit %d, want %d: a double click on a button that stays enabled must fail count=1\n%s", exitCode(r.err), ExitFailed, r.out)
+	}
+	for _, name := range []string{"phone", "1280"} {
+		if c := r.check(t, name, "expect_requests", "POST /api/trips"); c.OK || c.Detail != "2 matched, want 1" {
+			t.Errorf("%s: expect_requests = %+v", name, c)
+		}
+	}
+	if !strings.Contains(r.out, "FAIL  check expect_requests on POST /api/trips: 2 matched, want 1") {
+		t.Errorf("output doesn't show the failed expectation:\n%s", r.out)
+	}
+}
+
+func TestRunAnswersARequestWithAnError(t *testing.T) {
+	r := runScenario(t, `{
+		"viewports": [1280],
+		"steps": [
+			{"goto": "/guarded"},
+			{"click": {"text": "Create trip"}},
+			{"wait_for": {"text": "Couldn't create the trip: {\"error\": \"database is down\"}", "timeout_ms": 3000}}
+		],
+		"intercept": [{"path": "/api/trips", "status": 500, "body": "{\"error\": \"database is down\"}"}]
+	}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+	reqs := r.viewport(t, "1280").Requests
+	if len(reqs) != 2 || reqs[1].Status != 500 || reqs[1].Intercepted != "answered 500 by intercept 1" {
+		t.Errorf("requests = %+v", reqs)
+	}
+}
+
+// An intercept that matches nothing makes the scenario test nothing, so it fails.
+func TestRunFailsAnInterceptThatMatchesNothing(t *testing.T) {
+	r := runScenario(t, `{"viewports": [1280], "steps": [{"goto": "/guarded"}], "intercept": [{"path": "/api/trip", "delay_ms": 100}]}`)
+	if exitCode(r.err) != ExitFailed {
+		t.Fatalf("exit %d, want %d\n%s", exitCode(r.err), ExitFailed, r.out)
+	}
+	if c := r.check(t, "1280", "intercept", "/api/trip"); c.OK || !strings.Contains(c.Detail, "matched no request") {
+		t.Errorf("intercept = %+v", c)
+	}
+}
+
+// The console used to be read until the tab closed, which lost a 404 that
+// answered just before the end. The 404 here answers after the last step.
+func TestRunRecordsAConsoleErrorThatArrivesAtTheEnd(t *testing.T) {
+	r := runScenario(t, `{"viewports": ["phone", 1280], "steps": [{"goto": "/late"}]}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+	for _, name := range []string{"phone", "1280"} {
+		var console []string
+		for _, c := range r.viewport(t, name).Console {
+			console = append(console, c.Type+": "+c.Text+" "+c.URL)
+		}
+		if joined := strings.Join(console, "\n"); !strings.Contains(joined, "404") || !strings.Contains(joined, "/late-missing") {
+			t.Errorf("%s: the late 404 isn't in the console entries:\n%s", name, joined)
+		}
+	}
+}
+
+// fakeTB records whether a test helper failed or skipped.
+type fakeTB struct {
+	testing.TB
+	failed, skipped bool
+	message         string
+}
+
+func (f *fakeTB) Helper() {}
+func (f *fakeTB) Fatalf(format string, args ...any) {
+	f.failed, f.message = true, fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+func (f *fakeTB) Skipf(format string, args ...any) {
+	f.skipped, f.message = true, fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestBrowserTestsFailInCIWithoutChrome(t *testing.T) {
+	t.Setenv("UNSLOP_CHROME", filepath.Join(t.TempDir(), "no-chrome"))
+	run := func() *fakeTB {
+		f := &fakeTB{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			requireChrome(f)
+		}()
+		<-done
+		return f
+	}
+
+	t.Setenv("CI", "true")
+	if f := run(); !f.failed || !strings.Contains(f.message, "CI is set") {
+		t.Errorf("in CI without Chrome: failed %v, skipped %v, %q; want a failure", f.failed, f.skipped, f.message)
+	}
+	t.Setenv("CI", "")
+	if f := run(); !f.skipped || f.failed {
+		t.Errorf("outside CI without Chrome: failed %v, skipped %v; want a skip", f.failed, f.skipped)
 	}
 }
 

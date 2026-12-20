@@ -111,7 +111,7 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	rec.Chrome = version.Product
 
 	for _, vp := range sc.Viewports {
-		res := runViewport(browserCtx, origin, vp, sc.Steps, filepath.Join(dir, vp.Name))
+		res := runViewport(browserCtx, origin, vp, sc, filepath.Join(dir, vp.Name))
 		rec.Viewports = append(rec.Viewports, res)
 		printViewport(opts.Out, res, vp)
 	}
@@ -268,6 +268,7 @@ type ViewportResult struct {
 	Steps    []StepResult      `json:"steps"`
 	Checks   []CheckResult     `json:"checks"`
 	Console  []ConsoleEntry    `json:"console"`
+	Requests []RequestEntry    `json:"requests"`
 	FinalURL string            `json:"final_url"`
 	Files    map[string]string `json:"files"` // file name in the viewport folder -> sha256
 	Errors   []string          `json:"errors,omitempty"`

@@ -15,8 +15,37 @@ import (
 // run at each one. Steps are data: nothing in a scenario is ever run as a
 // command or as page JavaScript.
 type Scenario struct {
-	Viewports []Viewport `json:"viewports"`
-	Steps     []Step     `json:"steps"`
+	Viewports      []Viewport      `json:"viewports"`
+	Steps          []Step          `json:"steps"`
+	Intercept      []Intercept     `json:"intercept"`
+	ExpectRequests []ExpectRequest `json:"expect_requests"`
+}
+
+// RequestMatch picks requests to the dev server: Path is a pattern where *
+// matches one path segment; Method and Contains are optional. Contains is
+// text the request's path or query must hold, after URL decoding; path
+// segments and query values that are base64 or base64url text are decoded
+// too, so it finds a function name inside an encoded RPC id.
+type RequestMatch struct {
+	Method   string `json:"method"`
+	Path     string `json:"path"`
+	Contains string `json:"contains"`
+}
+
+// Intercept delays the matching requests by DelayMS, answers them with
+// Status and Body instead of the server, or both. The first intercept that
+// matches a request handles it.
+type Intercept struct {
+	RequestMatch
+	DelayMS int     `json:"delay_ms"`
+	Status  int     `json:"status"`
+	Body    *string `json:"body"`
+}
+
+// ExpectRequest says how many matching requests each viewport's run makes.
+type ExpectRequest struct {
+	RequestMatch
+	Count *int `json:"count"`
 }
 
 // Viewport is "phone" (375x812, mobile emulation and touch) or a desktop width.
@@ -56,7 +85,7 @@ func (v Viewport) String() string {
 type Step struct {
 	Goto       *string  `json:"goto"`
 	Fill       *Fill    `json:"fill"`
-	Click      *Element `json:"click"`
+	Click      *Click   `json:"click"`
 	WaitFor    *WaitFor `json:"wait_for"`
 	Screenshot *string  `json:"screenshot"`
 }
@@ -68,6 +97,14 @@ type Element struct {
 	Label     string `json:"label"`
 	Text      string `json:"text"`
 	TimeoutMS int    `json:"timeout_ms"`
+}
+
+// Click clicks the element Clicks times (default 1) in quick succession,
+// like a user double-clicking: after the first click it doesn't wait for the
+// element again, so a click on a button that disabled itself does nothing.
+type Click struct {
+	Element
+	Clicks int `json:"clicks"`
 }
 
 // Fill types Value into the element, replacing what's there.
@@ -116,7 +153,74 @@ func ParseScenario(data []byte) (Scenario, error) {
 			return sc, fmt.Errorf("step %d: %w", i+1, err)
 		}
 	}
+	for i, in := range sc.Intercept {
+		if err := in.check(); err != nil {
+			return sc, fmt.Errorf("intercept %d: %w", i+1, err)
+		}
+	}
+	for i, ex := range sc.ExpectRequests {
+		if err := ex.check(); err != nil {
+			return sc, fmt.Errorf("expect_requests %d: %w", i+1, err)
+		}
+	}
 	return sc, nil
+}
+
+const maxDelayMS = 60000
+
+func (in Intercept) check() error {
+	if err := in.RequestMatch.check(); err != nil {
+		return err
+	}
+	if in.DelayMS == 0 && in.Status == 0 {
+		return errors.New("give delay_ms, status, or both")
+	}
+	if in.DelayMS < 0 || in.DelayMS > maxDelayMS {
+		return fmt.Errorf("delay_ms %d is outside 1-%d", in.DelayMS, maxDelayMS)
+	}
+	if in.Status != 0 && (in.Status < 200 || in.Status > 599) {
+		return fmt.Errorf("status %d is outside 200-599", in.Status)
+	}
+	if in.Body != nil && in.Status == 0 {
+		return errors.New("body needs a status to answer with")
+	}
+	return nil
+}
+
+func (ex ExpectRequest) check() error {
+	if err := ex.RequestMatch.check(); err != nil {
+		return err
+	}
+	if ex.Count == nil || *ex.Count < 0 {
+		return errors.New("needs a count of 0 or more")
+	}
+	return nil
+}
+
+var methods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
+
+func (m RequestMatch) check() error {
+	if m.Method != "" && !methods[m.Method] {
+		return fmt.Errorf("method %q isn't one of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS", m.Method)
+	}
+	if !strings.HasPrefix(m.Path, "/") {
+		return fmt.Errorf("path %q must start with /, like /api/trips or /_serverFn/*", m.Path)
+	}
+	if _, err := path.Match(m.Path, "/"); err != nil {
+		return fmt.Errorf("path %q: %w", m.Path, err)
+	}
+	return nil
+}
+
+func (m RequestMatch) String() string {
+	s := m.Path
+	if m.Method != "" {
+		s = m.Method + " " + s
+	}
+	if m.Contains != "" {
+		s += fmt.Sprintf(" contains %q", m.Contains)
+	}
+	return s
 }
 
 func (s Step) check(shots map[string]bool) error {
@@ -138,7 +242,10 @@ func (s Step) check(shots map[string]bool) error {
 		}
 		return s.Fill.Element.check()
 	case s.Click != nil:
-		return s.Click.check()
+		if s.Click.Clicks < 0 || s.Click.Clicks > 3 {
+			return fmt.Errorf("clicks %d is outside 1-3", s.Click.Clicks)
+		}
+		return s.Click.Element.check()
 	case s.WaitFor != nil:
 		return s.WaitFor.check()
 	default:
@@ -214,8 +321,10 @@ func (s Step) String() string {
 		return "goto " + *s.Goto
 	case s.Fill != nil:
 		return "fill " + s.Fill.Element.String()
+	case s.Click != nil && s.Click.Clicks > 1:
+		return fmt.Sprintf("click %s x%d", s.Click.Element, s.Click.Clicks)
 	case s.Click != nil:
-		return "click " + s.Click.String()
+		return "click " + s.Click.Element.String()
 	case s.WaitFor != nil && s.WaitFor.Path != "":
 		return "wait_for path=" + s.WaitFor.Path
 	case s.WaitFor != nil:

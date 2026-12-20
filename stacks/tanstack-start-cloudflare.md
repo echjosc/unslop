@@ -145,4 +145,6 @@ Then run `just setup`. It regenerates the binding types, and it applies migratio
 ## Verification
 
 - `.claude/skills/unslop-verify/bin/browser.sh` checks routes at phone and desktop widths and keeps screenshots. It needs Chrome or Chromium installed.
+- Server functions: on the dev server, the client calls a `createServerFn` with `POST /_serverFn/<id>`, where the id is base64url JSON naming the file and export, like `{"file":"/src/routes/trip.tsx?tss-serverfn-split","export":"createTrip_createServerFn_handler"}`. Target one in `intercept` or `expect_requests` by its name: `{"method": "POST", "path": "/_serverFn/*", "contains": "createTrip", ...}`. run.json's `"requests"` shows each one's decoded id. (Checked on TanStack Start 1.170.)
+- Pages are server-rendered, so a scenario can act before React hydrates: a click submits the form natively (a `GET` to the same page with `?`), and `fill` types into an input that hydration then resets. If a step seems to do nothing, look for that request in run.json.
 - For anything that touches D1, verify against local state: `just reset`, then exercise the feature and query the result with `pnpm wrangler d1 execute DB --local --command "..."`.

@@ -28,10 +28,10 @@ type page struct {
 	checks map[string]int // check+path -> index in res.Checks
 }
 
-func runViewport(browserCtx context.Context, origin string, vp Viewport, steps []Step, dir string) ViewportResult {
+func runViewport(browserCtx context.Context, origin string, vp Viewport, sc Scenario, dir string) ViewportResult {
 	res := ViewportResult{
 		Name: vp.Name, Width: vp.Width, Height: vp.Height, Mobile: vp.Mobile,
-		Steps: []StepResult{}, Checks: []CheckResult{}, Console: []ConsoleEntry{}, Files: map[string]string{},
+		Steps: []StepResult{}, Checks: []CheckResult{}, Console: []ConsoleEntry{}, Requests: []RequestEntry{}, Files: map[string]string{},
 	}
 	ctx, cancel := chromedp.NewContext(browserCtx, chromedp.WithNewBrowserContext())
 	defer cancel()
@@ -44,9 +44,14 @@ func runViewport(browserCtx context.Context, origin string, vp Viewport, steps [
 		return res
 	}
 	console := collectConsole(ctx)
+	traffic, err := watchTraffic(ctx, origin, sc.Intercept)
+	if err != nil {
+		res.Errors = append(res.Errors, "watching the requests failed: "+err.Error())
+		return res
+	}
 
 	p := &page{ctx: ctx, origin: origin, vp: vp, dir: dir, res: &res, checks: map[string]int{}}
-	for i, step := range steps {
+	for i, step := range sc.Steps {
 		start := time.Now()
 		r := StepResult{N: i + 1, Step: step.String()}
 		err := p.run(step, &r)
@@ -62,8 +67,16 @@ func runViewport(browserCtx context.Context, origin string, vp Viewport, steps [
 	}
 	p.captureFinal()
 
-	cancel()
-	res.Console = console()
+	traffic.settle(ctx)
+	entries, err := console.finish(ctx)
+	if err != nil {
+		p.fail("reading the console: %v", err)
+	}
+	res.Console = entries
+	checks, requests, errs := traffic.results(sc.ExpectRequests)
+	res.Checks = append(res.Checks, checks...)
+	res.Requests = requests
+	res.Errors = append(res.Errors, errs...)
 	return res
 }
 
@@ -142,17 +155,23 @@ func (p *page) find(el Element, action string) (found, error) {
 	return f, err
 }
 
-func (p *page) click(el Element) error {
-	f, err := p.find(el, "click")
+func (p *page) click(c Click) error {
+	f, err := p.find(c.Element, "click")
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, defaultStepTimeout)
 	defer cancel()
-	if p.vp.Mobile {
-		return chromedp.Do(ctx, chromedp.TapXY(f.X, f.Y))
+	for range max(c.Clicks, 1) {
+		click := chromedp.MouseClickXY(f.X, f.Y)
+		if p.vp.Mobile {
+			click = chromedp.TapXY(f.X, f.Y)
+		}
+		if err := chromedp.Do(ctx, click); err != nil {
+			return err
+		}
 	}
-	return chromedp.Do(ctx, chromedp.MouseClickXY(f.X, f.Y))
+	return nil
 }
 
 func (p *page) waitFor(w WaitFor) error {
@@ -273,16 +292,25 @@ func (p *page) record(c CheckResult) {
 	}
 }
 
-// collectConsole records console errors and uncaught exceptions in the tab
-// until its context ends, then returns them.
-func collectConsole(ctx context.Context) func() []ConsoleEntry {
+// consoleLog records console errors and uncaught exceptions in a tab.
+type consoleLog struct {
+	marker string
+	cancel context.CancelFunc
+	done   chan []ConsoleEntry
+}
+
+func collectConsole(ctx context.Context) *consoleLog {
+	ctx, cancel := context.WithCancel(ctx)
+	c := &consoleLog{marker: fmt.Sprintf("unslop-browse-end-%d", time.Now().UnixNano()), cancel: cancel, done: make(chan []ConsoleEntry, 1)}
 	messages := chromedp.Console(ctx)
-	done := make(chan []ConsoleEntry, 1)
 	go func() {
 		entries := []ConsoleEntry{}
 		for m, err := range messages {
 			if err != nil {
-				break // the stream ends with the context's error when the tab closes
+				break // the stream ends with the context's error when it's canceled
+			}
+			if m.Type == chromedp.ConsoleDebug && m.Text == c.marker {
+				break
 			}
 			if m.Type != chromedp.ConsoleError && !m.IsException() {
 				continue
@@ -293,9 +321,29 @@ func collectConsole(ctx context.Context) func() []ConsoleEntry {
 			}
 			entries = append(entries, e)
 		}
-		done <- entries
+		c.done <- entries
 	}()
-	return func() []ConsoleEntry { return <-done }
+	return c
+}
+
+// finish writes the end marker to the console and returns the messages that
+// came before it. Canceling the stream instead would drop the messages still
+// on their way, like the error for a 404 that answered just before the end.
+func (c *consoleLog) finish(ctx context.Context) ([]ConsoleEntry, error) {
+	defer c.cancel()
+	ctx, cancel := context.WithTimeout(ctx, captureTimeout)
+	defer cancel()
+	if _, err := chromedp.Run(ctx, chromedp.Evaluate[bool](call(`function (m) { console.debug(m); return true; }`, c.marker))); err != nil {
+		c.cancel()
+		return <-c.done, fmt.Errorf("writing the end marker: %w", err)
+	}
+	select {
+	case entries := <-c.done:
+		return entries, nil
+	case <-ctx.Done():
+		c.cancel()
+		return <-c.done, fmt.Errorf("the end marker didn't arrive within %s", captureTimeout)
+	}
 }
 
 // call builds a call of a JavaScript function with JSON-encoded arguments, so
