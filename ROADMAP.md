@@ -5,6 +5,8 @@
 ## Next
 
 - Stack recipes: `just fix` (apply formatting and safe lint fixes) and `just test` (unit tests, verbose), so agents don't go off-road to format or to watch tests fail first (tripmates 002 Phase 2)
+- Agents save each task report in the repo (e.g. specs/<feature>/reports/phase-N.md), and the reviewer reads them and runs browser.sh show on every run id; today reports live only in chat, so reviewers can't check earlier evidence (tripmates 002 review)
+- Machine-readable owned paths per task, checked against the diff (suggested by the reviewer in both tripmates 001 and 002)
 - Template AGENTS.md: agents never suggest the `owner:` commit prefix for their own work (agents suggested it five times across unslop and tripmates)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
