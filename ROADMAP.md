@@ -6,9 +6,10 @@
 
 - Stacks supply only their extra settings entries (merged by init/update) instead of a full copy of the template's settings.json (tanstack stack copies it for serverfn.sh)
 - Machine-readable owned paths per task, checked against the diff; also check that every finished tasks.md phase has a report file, and that projects don't add parameters to fix/test (reviewer suggestions in tripmates 001, 002 and the v0.5.0 batch)
+- tanstack-start-cloudflare: `just db-query "<sql>"` opening the local D1 SQLite file with sqlite3 -readonly, so agents can inspect data without approval and without write access (needed in tripmates 002 and 003)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
-- 
+
 ## Later
 
 - Stop hook: block only done reports, not every turn
@@ -29,7 +30,8 @@
 - .goreleaser.yaml: filter "^owner:" commits out of release changelogs
 - browser.sh: set range/color inputs; error message points checkboxes and radios to click
 - browser.sh: grant or deny clipboard permission per scenario and read the clipboard (expect_clipboard), so copy features can be proven both ways (tripmates copy button)
-- tanstack-start-cloudflare: `just db-query "<sql>"` opening the local D1 SQLite file with sqlite3 -readonly, so agents can inspect data without approval and without write access
+- browser.sh: read the current URL into a variable, so a scenario can reopen a page it just created (tripmates 003)
+- serverfn.sh: an optional cookie jar, so direct calls can act as a known device (tripmates 003)
 
 ## Done
 
