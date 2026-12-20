@@ -32,25 +32,34 @@ const (
 // duplicated or out-of-order markers are an error.
 func agentsBlock(content []byte) ([]byte, error) {
 	lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
-	start, end := -1, -1
+	start, end, err := agentsMarkers(lines)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(strings.Join(lines[start+1:end], "\n") + "\n"), nil
+}
+
+// agentsMarkers finds the line numbers of AGENTS.md's start and end markers.
+func agentsMarkers(lines []string) (start, end int, err error) {
+	start, end = -1, -1
 	for i, line := range lines {
 		switch {
 		case strings.HasPrefix(line, agentsBlockStart):
 			if start != -1 {
-				return nil, fmt.Errorf("more than one %s marker", agentsBlockStart)
+				return 0, 0, fmt.Errorf("more than one %s marker", agentsBlockStart)
 			}
 			start = i
 		case line == agentsBlockEnd:
 			if end != -1 {
-				return nil, fmt.Errorf("more than one %s marker", agentsBlockEnd)
+				return 0, 0, fmt.Errorf("more than one %s marker", agentsBlockEnd)
 			}
 			end = i
 		}
 	}
 	if start == -1 || end == -1 || end < start {
-		return nil, fmt.Errorf("needs one %s line followed by one %s line", agentsBlockStart, agentsBlockEnd)
+		return 0, 0, fmt.Errorf("needs one %s line followed by one %s line", agentsBlockStart, agentsBlockEnd)
 	}
-	return []byte(strings.Join(lines[start+1:end], "\n") + "\n"), nil
+	return start, end, nil
 }
 
 // record notes in the manifest a harness file that unslop wrote, or found

@@ -4,33 +4,60 @@
 
 ## Recipes
 
+Each public recipe in `.unslop/recipes.just` only depends on a private one, `_unslop-<recipe>`, that holds unslop's steps. `unslop update` replaces this file, so don't edit it:
+
 ```just
 d1_binding := "DB"
 
-setup:
+setup: _unslop-setup
+dev: _unslop-dev
+reset: _unslop-reset
+check-fast: _unslop-check-fast
+check: _unslop-check
+
+_unslop-setup:
     if [ -f mise.toml ]; then mise install; fi
     pnpm install
     pnpm wrangler types       # worker-configuration.d.ts: types for your bindings
     @just _migrate-local      # pnpm wrangler d1 migrations apply {{d1_binding}} --local, if wrangler.jsonc declares a D1 database and migrations/ exists
 
-dev:
+_unslop-dev:
     pnpm dev
 
-reset:
+_unslop-reset:
     rm -rf .wrangler/state
     @just _migrate-local
 
-check-fast:
+_unslop-check-fast:
     pnpm biome check
     pnpm vite build --logLevel warn   # the build; also regenerates src/routeTree.gen.ts, so new route files typecheck
     pnpm tsc --noEmit
     pnpm vitest run           # skipped, with a message, while Vitest isn't installed; fails while there are no test files
 
-check: check-fast
+_unslop-check: check-fast
     # fails while Vitest isn't installed; check-fast already built the app
 ```
 
-Set `d1_binding := "..."` in the Justfile to your D1 binding's name if it isn't `DB`: it overrides the one in `.unslop/recipes.just`.
+(Simplified: the real file marks the `_unslop-*` recipes `[private]` and has the doc comments `just --list` shows.)
+
+Change things in the Justfile, below its `import`. A recipe or variable defined there wins over the one in `.unslop/recipes.just`:
+
+```just
+d1_binding := "TRIPS_DB"   # your D1 binding, if it isn't DB
+
+# Lint, format, build, typecheck and unit tests, then the CSS lint
+check-fast: _unslop-check-fast
+    pnpm lint:css
+
+# Run the project in Wrangler's dev server
+dev:
+    pnpm wrangler dev
+```
+
+- `check-fast` keeps unslop's steps and adds one: it depends on `_unslop-check-fast`, so it keeps getting unslop's fixes when you run `unslop update`.
+- `dev` replaces unslop's steps entirely, because it doesn't depend on `_unslop-dev`. It's yours to maintain.
+- The comment above each recipe is what `just --list` shows for it.
+- `just _unslop-check-fast` runs unslop's version on its own.
 
 `check-fast` regenerates the route tree with `vite build` because TanStack Router's CLI (`tsr generate`) writes a route tree without TanStack Start's `Register` block, so it can't stand in for the Start plugin. On a fresh app the build takes about two seconds.
 

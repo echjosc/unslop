@@ -426,6 +426,10 @@ type manifest struct {
 
 func writeManifest(opts Options, target string, state manifest) error {
 	state.Version, state.SpecKit, state.Lite, state.Stack = opts.Version, opts.SpecKit, opts.Lite, opts.StackName
+	return saveManifest(target, state)
+}
+
+func saveManifest(target string, state manifest) error {
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err

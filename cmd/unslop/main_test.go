@@ -153,6 +153,25 @@ func TestInitRecordsStackInManifest(t *testing.T) {
 	}
 }
 
+func TestUpdateDryRunAfterInit(t *testing.T) {
+	t.Setenv("UNSLOP_MISE", "")
+	t.Setenv("UNSLOP_SPECIFY", "")
+	dir := t.TempDir()
+	if err, _, _ := runCLI(t, "update", dir, "--dry-run"); err == nil || !strings.Contains(err.Error(), "unslop init") {
+		t.Errorf("update before init: err %v, want a pointer to unslop init", err)
+	}
+	if err, _, errOut := runCLI(t, "init", dir, "--stack", "tanstack-start-cloudflare", "--no-speckit", "--no-tools"); err != nil {
+		t.Fatalf("init: err %v, stderr %s", err, errOut)
+	}
+	err, out, errOut := runCLI(t, "update", "--dry-run", dir)
+	if err != nil {
+		t.Fatalf("update: err %v, stderr %s", err, errOut)
+	}
+	if !strings.Contains(out, "stack tanstack-start-cloudflare") || !strings.Contains(out, "0 to replace, add or remove") {
+		t.Errorf("want the recorded stack and nothing to change, got:\n%s", out)
+	}
+}
+
 func TestBrowseRunExitCodes(t *testing.T) {
 	scenario := filepath.Join(t.TempDir(), "scenario.json")
 	if err := os.WriteFile(scenario, []byte(`{"viewports": ["phone"], "steps": [{"goto": "/"}]}`), 0o644); err != nil {

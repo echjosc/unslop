@@ -52,7 +52,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		Long: "unslop adds a harness to a repo: rules agents follow, gates they can't skip,\n" +
 			"verification skills, and Spec Kit for planning. The method is in METHOD.md.",
 	}
-	root.AddCommand(newInit(stdout), newBrowse(stdout), newVersion(stdout))
+	root.AddCommand(newInit(stdout), newUpdate(stdout), newBrowse(stdout), newVersion(stdout))
 	return root
 }
 
@@ -103,6 +103,44 @@ func newInit(stdout io.Writer) *cobra.Command {
 	cmd.Flags().BoolVar(&noTools, "no-tools", false, "don't run 'mise install' after writing mise.toml")
 	cmd.Flags().BoolVar(&lite, "lite", false, "install only AGENTS.md, CLAUDE.md, the Justfile, the Stop hook, devserver.sh, scratch.sh and browser.sh (implies --no-speckit)")
 	cmd.Flags().StringVar(&stackName, "stack", "", "write a Justfile with working recipes for a stack: "+strings.Join(unslop.StackNames(), ", "))
+	return cmd
+}
+
+func newUpdate(stdout io.Writer) *cobra.Command {
+	var dryRun, force bool
+	cmd := &cobra.Command{
+		Use:   "update [dir]",
+		Short: "Upgrade the harness in a repo to this version",
+		Long: "Upgrades the harness in dir (default: the current directory), which unslop init\n" +
+			"installed. It replaces unslop's files, merges its entries into .claude/settings.json\n" +
+			"and mise.toml, and leaves files you edited alone. It keeps the stack, lite and\n" +
+			"Spec Kit settings in .unslop.json.\n\n" +
+			"If you edited one of unslop's own files, update changes nothing: it writes the new\n" +
+			"version next to it as <file>.unslop-new and exits 1. It also refuses when a file\n" +
+			"it would write has uncommitted changes, so git diff shows exactly what it did.",
+		Example: "  unslop update --dry-run\n  unslop update\n  unslop update --force",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target := "."
+			if len(args) == 1 {
+				target = args[0]
+			}
+			_, err := install.Update(install.UpdateOptions{
+				Target:       target,
+				DryRun:       dryRun,
+				Force:        force,
+				Version:      currentVersion(),
+				Template:     unslop.Template(),
+				Stack:        unslop.Stack,
+				Constitution: unslop.Constitution,
+				Out:          stdout,
+				Styles:       styles(),
+			})
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what would change, write nothing")
+	cmd.Flags().BoolVar(&force, "force", false, "replace unslop's files and AGENTS.md block even if you edited them")
 	return cmd
 }
 

@@ -41,6 +41,8 @@ unslop init                 # add the harness, install tools, set up Spec Kit
 unslop init --no-speckit    # harness only, for tiny repos
 unslop init --lite          # only AGENTS.md, CLAUDE.md, the Justfile and its recipes, the Stop hook, devserver.sh and scratch.sh (no Spec Kit)
 unslop init --stack tanstack-start-cloudflare   # working recipes instead of placeholders
+unslop update --dry-run     # see what upgrading the harness to this version would change
+unslop update               # upgrade it
 unslop version
 unslop --help
 ```
@@ -55,6 +57,8 @@ Then:
 2. Implement the five recipes. They come from `.unslop/recipes.just`, which unslop manages, and fail loudly until you define each one in the `Justfile`: a recipe there replaces unslop's. See [stacks/](stacks/) for Astro, frontend, Go and PHP starting points. Skip this if you used `--stack`.
 3. `just setup && just check`
 4. Break something on purpose and make sure `just check-fast` catches it.
+
+`unslop update` upgrades the harness in a repo `unslop init` set up, keeping the stack, lite and Spec Kit settings recorded in `.unslop.json`. Repos installed by v0.3.0 or earlier aren't supported yet: their `.unslop.json` has no file hashes. It replaces unslop's own files, merges unslop's entries into `.claude/settings.json` and `mise.toml` (and sets the unslop pin to the running version), rewrites only the block between the `unslop:start` and `unslop:end` markers in `AGENTS.md`, and replaces files like `ROADMAP.md` or the CI workflow only while you haven't edited them. If you edited one of unslop's own files, it changes nothing, writes the new version to `<file>.unslop-new` and exits 1; `--force` replaces your edits instead. It refuses to run when a file it would write has uncommitted changes, so `git diff` afterwards is exactly the update. The full design is in [docs/update.md](docs/update.md).
 
 ## What gets installed
 
