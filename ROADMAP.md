@@ -1,38 +1,20 @@
 ## Now
 
-- update phase 6 (docs/update.md): one plan-then-apply engine for init and update; no specify-cli line in mise.toml under --no-speckit; template settings deny `git add`
+- Template AGENTS.md and the verify skill: a break-it check must keep the code compiling and name the test expected to fail; plans and quickstarts write break-it steps that way (hit in tripmates 001 and 003)
 
 ## Next
 
-- Stacks supply only their extra settings entries (merged by init/update) instead of a full copy of the template's settings.json (tanstack stack copies it for serverfn.sh)
-- Machine-readable owned paths per task, checked against the diff; also check that every finished tasks.md phase has a report file, and that projects don't add parameters to fix/test (reviewer suggestions in tripmates 001, 002 and the v0.5.0 batch)
-- tanstack-start-cloudflare: `just db-query "<sql>"` opening the local D1 SQLite file with sqlite3 -readonly, so agents can inspect data without approval and without write access (needed in tripmates 002 and 003)
-- Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
-- Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
-- Template AGENTS.md and the verify skill: a break-it check must keep the code compiling and name the test expected to fail; plans and quickstarts must write break-it steps that way (tripmates 001 and 003 both had naive "set X to false" steps caught by the type checker before any test ran)
+- Installer cleanup (docs/update.md phase 6): one engine for init and update; stacks supply only their extra settings entries instead of a full copy of settings.json; no specify-cli line under --no-speckit
 
 ## Later
 
-- Stop hook: block only done reports, not every turn
-- Stacks ship a silencing-comment check for their own tools (biome-ignore, @ts-ignore, @ts-expect-error, eslint-disable)
-- Trust ledger + findings log, built together:
-  - ledger: each task's area, reviewer verdict, my verdict and reverts; summarize by area to decide stage moves
-  - findings: Stop hook blocks, permission prompts and report ladder suggestions, logged per repo in the git dir
-  - `unslop findings` groups findings across repos and shows what's hit twice
 - Second repo on a different stack (Go or PHP work repo) to prove the base template is generic
-- METHOD.md: add verification as its own rung on the correction ladder
-- Check the poteto credits: which ideas come from the talk and which from her written post
+- Trust ledger: log each task's reviewer verdict, my verdict and reverts, to decide when an area can move up a stage
 - Pin tool versions (Spec Kit especially) instead of "latest"
-- tanstack-start-cloudflare stack: evaluate Cloudflare's `cf` CLI as a replacement for wrangler (wrangler now warns that `cf` 1.0 is the recommended default)
 - Weekly scheduled CI job: scaffold a fresh TanStack Start app with the stack and run check-fast, to catch scaffold drift
-- browser.sh: match request bodies (e.g. GraphQL operationName)
-- Codex support: generate .codex/ (hooks.json, reviewer agent) from the template, like .claude/
-- browser.sh engine: if chromedp gaps keep appearing (date inputs were the first), swap the engine to Playwright while keeping the scenario/evidence/check layer
-- .goreleaser.yaml: filter "^owner:" commits out of release changelogs
-- browser.sh: set range/color inputs; error message points checkboxes and radios to click
-- browser.sh: grant or deny clipboard permission per scenario and read the clipboard (expect_clipboard), so copy features can be proven both ways (tripmates copy button)
-- browser.sh: read the current URL into a variable, so a scenario can reopen a page it just created (tripmates 003)
-- serverfn.sh: an optional cookie jar, so direct calls can act as a known device (tripmates 003)
+- browser.sh engine: if chromedp gaps keep appearing, swap the engine to Playwright while keeping the scenario/evidence/check layer
+- Docs: verification as its own rung in METHOD.md; check which ideas come from poteto's talk vs her written post
+- Lite redesign, only if lite gets used
 
 ## Done
 
