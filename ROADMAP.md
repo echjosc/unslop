@@ -1,6 +1,6 @@
 ## Now
 
-- unslop update: reapply the template and stack to an installed repo using .unslop.json (every release now pins unslop in mise.toml, so each release means a hand merge in every repo until this exists)
+- update phase 6 (docs/update.md): one plan-then-apply engine for init and update; no specify-cli line in mise.toml under --no-speckit; template settings deny `git add`
 
 ## Next
 
@@ -34,3 +34,4 @@
 - tanstack-start-cloudflare: first-run lessons from tripmates (2026-12-19)
 - Template fixes from tripmates 001: deny just dev and .dev.vars, tracked-secret checks, reviewer runs devserver.sh, owner: commits (2026-12-19)
 - Browser verification tool: browser.sh + `unslop browse` (run, show, rerun) with chromedp, Chrome per viewport, hydration waits, intercepts, expect_requests, phone checks, console errors, evidence in the git dir; reviewer checks run ids and hashes (2026-12-19)
+- unslop update: ownership classes, hashes in .unslop.json, AGENTS.md unslop block, Justfile importing .unslop/recipes.just, settings and mise merges, legacy migration for v0.1.0–v0.3.0; verified on a clone of tripmates (2026-12-20)
