@@ -1,6 +1,6 @@
 # `unslop update` (design)
 
-Status: proposed, not built. Nothing here exists in code yet.
+Status: decisions recorded (see Decisions); phase 1 built, phases 2 to 5 not yet.
 
 `unslop update` upgrades the harness in a repo that already has unslop installed. Today the only way to upgrade is to re-run `unslop init`, which writes `<file>.unslop-new` for every file that differs, edited or not. Since `mise.toml` pins unslop, every release means hand-merging every harness file in every repo.
 
@@ -16,7 +16,7 @@ Measured against the v0.2.0 tag (tripmates was installed with v0.2.0 and `--stac
 | `AGENTS.md` | edited | project description replaces the placeholder; one bullet added inside "How work flows"; a new "TanStack skills" section between unslop's sections; final newline dropped |
 | `Justfile` | edited | `pnpm wrangler types` in setup and the `[ -d migrations ]` guard. Both later went upstream, so these recipe bodies now equal the current stack's. Only a doc comment differs. |
 | `.claude/settings.json` | edited | denies `just dev`, `.dev.vars`, `.dev.vars.*`. All three later went upstream; the only remaining difference from the current template is the missing `browser.sh` allow rule. |
-| `mise.toml` | **unedited** | The brief says it was edited; it matches the v0.2.0 stack file exactly. v0.2.0 had no unslop pin, so update has to add one. |
+| `mise.toml` | **unedited** | It matches the v0.2.0 stack file exactly; the brief listing it as edited was wrong (decision 10). v0.2.0 had no unslop pin, so update has to add one. |
 | `ROADMAP.md`, `docs/FEATURE-MAP.md` | edited | project content, as intended |
 
 Two lessons the design has to absorb:
@@ -98,9 +98,16 @@ d1_binding := "DB"                 # stack variables, overridable
 default:
     @just --list
 
-setup:
+setup: _unslop-setup
+check-fast: _unslop-check-fast
+# ...one line like these per recipe in the contract
+
+# The bodies live under private names, so a project override can still run unslop's version.
+[private]
+_unslop-setup:
     ...                             # stack: working recipes; no stack: the loud `_todo` placeholders
-check-fast:
+[private]
+_unslop-check-fast:
     ...
 ```
 
@@ -114,8 +121,17 @@ set allow-duplicate-variables
 import '.unslop/recipes.just'
 ```
 
-- **Overriding:** define a recipe with the same name, and it replaces unslop's whole. There's no "extend": a project that wants to add a step copies the recipe. Update warns when the project overrides a recipe whose unslop version changed, naming both, so a fix like `vite build` in check-fast isn't silently lost.
-- **No-stack repos work the same way.** The five `_todo` placeholders live in `recipes.just`. Implementing a recipe means defining it in the Justfile; anything still unimplemented falls through to the loud placeholder. The Stop hook's `just --show check-fast` detection still works across the import.
+- **Overriding:** define a recipe with the same name, and it replaces unslop's whole (decision 7). Update warns when the project overrides a recipe whose unslop version changed, naming both, so a fix like `vite build` in check-fast isn't silently lost.
+- **Adding steps to unslop's recipe:** every contract recipe's body lives in `recipes.just` under a private name, `_unslop-<recipe>`, and the public recipe only depends on it. An override that wants unslop's steps plus its own depends on the private recipe, so it keeps getting unslop's fixes instead of a stale copy:
+
+  ```just
+  # In the project's Justfile, below the import
+  check-fast: _unslop-check-fast
+      pnpm lint:css
+  ```
+
+  An override that doesn't depend on `_unslop-<recipe>` replaces unslop's steps entirely. `just _unslop-check-fast` also runs unslop's version on its own.
+- **No-stack repos work the same way.** The five `_todo` placeholders live in `recipes.just`, in the `_unslop-<recipe>` bodies. Implementing a recipe means defining it in the Justfile; anything still unimplemented falls through to the loud placeholder. Today the Stop hook detects placeholders by looking for `_todo` in `just --show check-fast`, which would only show the dependency, so phase 2 makes that detection follow it.
 - **Minimum just version.** `[default]` and override-by-import need a recent just. Phase 2 finds the version that added `[default]` and records it in the stack notes. `mise.toml` installs `just = "latest"`, so new repos are fine.
 
 **`.claude/settings.json`: merge by entry.** unslop owns the entries in its template, as strings:
@@ -295,6 +311,7 @@ Each phase ends with `just check` green and a Go test for its new behavior.
    - Add the class table, with a test that every template and stack file is classified.
    - Add normalized hashing.
    - Init records `files`, `settings` and `mise` in `.unslop.json`.
+     `files` holds the owned and seeded files init added or found identical, and the constitution when init installed it or found it current. AGENTS.md and the Justfile get no hash until phase 2 gives them a block and `recipes.just`. `settings` and `mise` are recorded only when init added that file or found it identical, since otherwise unslop wrote none of its entries.
    - No template changes yet; init's visible output is unchanged.
 2. **New template layout.**
    - AGENTS.md markers; `Justfile` plus `.unslop/recipes.just` (base placeholders and the tanstack stack); `liteFiles` gains `recipes.just`.
@@ -318,15 +335,17 @@ Each phase ends with `just check` green and a Go test for its new behavior.
    - On a second clone, edit `unslop-verify/SKILL.md` and check that update reports the conflict, writes nothing else and exits 1; then that `--force` replaces it.
    - The report includes all of that output.
 
-## Decisions for you
+## Decisions
 
-1. **Seeded files are replaced while untouched** (recommended), rather than "never touched". This is the only way an untouched `check.yml` gets the secret-file check.
-2. **CI is seeded, not owned** (recommended). Alternative: unslop owns a separate workflow file and the project owns its own.
-3. **Conflicts are all-or-nothing** (recommended), rather than updating everything except the conflicting files.
-4. **Update requires a clean tree for the paths it writes** (recommended), with no override flag.
-5. **Init on an installed repo stops and points to `unslop update`** (recommended), rather than today's `.unslop-new` behavior.
-6. **State stays in `.unslop.json` at the root** (recommended, no rename), with managed non-Claude files in `.unslop/`. Alternative: move state to `.unslop/state.json` with a migration.
-7. **Overriding a recipe replaces it whole** (recommended), with a warning when unslop's version of an overridden recipe changes. No extend mechanism.
-8. **The legacy table is frozen** at v0.1.0 to v0.3.0 and never maintained again (recommended).
-9. **Changing stack or lite during update is out of scope.** Update keeps what `.unslop.json` records.
-10. **Brief correction:** tripmates' `mise.toml` is unedited. Was a later edit intended, or is the brief's list from memory?
+Decided by the owner on 2026-12-19.
+
+1. **Seeded files are replaced while untouched**, rather than "never touched". This is the only way an untouched `check.yml` gets the secret-file check.
+2. **CI is seeded, not owned.**
+3. **Conflicts are all-or-nothing**, rather than updating everything except the conflicting files.
+4. **Update requires a clean tree for the paths it writes**, with no override flag.
+5. **Init on an installed repo stops and points to `unslop update`**, rather than today's `.unslop-new` behavior.
+6. **State stays in `.unslop.json` at the root** (no rename), with managed non-Claude files in `.unslop/`.
+7. **Overriding a recipe replaces it whole**, with a warning when unslop's version of an overridden recipe changes. `recipes.just` also exposes each recipe's body under a private name (`_unslop-check-fast`), so an override can depend on unslop's version and add its own steps. See "Adding steps to unslop's recipe" under Justfile.
+8. **The legacy table is frozen** at v0.1.0 to v0.3.0 and never maintained again.
+9. **Changing stack or lite during update is out of scope.** Update keeps what `.unslop.json` records. (Not answered separately; stays as proposed.)
+10. **Brief correction:** the brief was wrong; tripmates' `mise.toml` is unedited.

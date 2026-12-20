@@ -86,7 +86,8 @@ func Run(opts Options) (Result, error) {
 		fmt.Fprintf(opts.Out, "%s %s\n\n", opts.Styles.Heading.render("unslop: installing into"), target)
 	}
 
-	miseToml, err := writeFiles(opts, target, &res)
+	state := manifest{Files: map[string]string{}}
+	miseToml, err := writeFiles(opts, target, &res, &state)
 	if err != nil {
 		return res, err
 	}
@@ -95,12 +96,12 @@ func Run(opts Options) (Result, error) {
 		runTools(opts, target, miseToml)
 	}
 	if opts.SpecKit {
-		if err := setupSpecKit(opts, target, &res); err != nil {
+		if err := setupSpecKit(opts, target, &res, &state); err != nil {
 			return res, err
 		}
 	}
 	if !opts.DryRun {
-		if err := writeManifest(opts, target); err != nil {
+		if err := writeManifest(opts, target, state); err != nil {
 			return res, err
 		}
 	}
@@ -175,8 +176,9 @@ func harnessFiles(opts Options) ([]harnessFile, error) {
 }
 
 // writeFiles copies every harness file into target: add, same, or merge.
-// It reports what happened to mise.toml, which decides whether to run mise.
-func writeFiles(opts Options, target string, res *Result) (action, error) {
+// Files it adds or finds identical are recorded in state. It reports what
+// happened to mise.toml, which decides whether to run mise.
+func writeFiles(opts Options, target string, res *Result, state *manifest) (action, error) {
 	files, err := harnessFiles(opts)
 	if err != nil {
 		return "", err
@@ -202,6 +204,9 @@ func writeFiles(opts Options, target string, res *Result) (action, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			fmt.Fprintf(opts.Out, "  %s     %s\n", opts.Styles.Add.render("add"), rel)
 			res.Added++
+			if err := state.record(rel, want); err != nil {
+				return "", err
+			}
 			if rel == "mise.toml" {
 				miseToml = added
 			}
@@ -215,6 +220,9 @@ func writeFiles(opts Options, target string, res *Result) (action, error) {
 		case bytes.Equal(have, want):
 			fmt.Fprintf(opts.Out, "  %s    %s\n", opts.Styles.Same.render("same"), opts.Styles.Same.render(rel))
 			res.Same++
+			if err := state.record(rel, want); err != nil {
+				return "", err
+			}
 			if rel == "mise.toml" {
 				miseToml = same
 			}
@@ -309,7 +317,7 @@ func runTools(opts Options, target string, miseToml action) {
 
 // setupSpecKit runs `specify init` if the target has no .specify/ yet, then
 // installs the unslop constitution.
-func setupSpecKit(opts Options, target string, res *Result) error {
+func setupSpecKit(opts Options, target string, res *Result, state *manifest) error {
 	fmt.Fprintln(opts.Out)
 	switch {
 	case isDir(filepath.Join(target, ".specify")):
@@ -335,7 +343,7 @@ func setupSpecKit(opts Options, target string, res *Result) error {
 	if opts.DryRun {
 		return nil
 	}
-	return installConstitution(opts, target)
+	return installConstitution(opts, target, state)
 }
 
 // resolveSpecify finds a way to run Spec Kit: UNSLOP_SPECIFY (used by tests),
@@ -363,9 +371,10 @@ func resolveSpecify(target string) []string {
 
 // installConstitution replaces Spec Kit's blank constitution with the unslop
 // one. A customized constitution is left alone; the new version goes to
-// constitution.md.unslop-new.
-func installConstitution(opts Options, target string) error {
-	path := filepath.Join(target, ".specify", "memory", "constitution.md")
+// constitution.md.unslop-new. The constitution is recorded in state unless
+// it was left alone.
+func installConstitution(opts Options, target string, state *manifest) error {
+	path := filepath.Join(target, filepath.FromSlash(constitutionPath))
 	have, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -377,9 +386,11 @@ func installConstitution(opts Options, target string) error {
 	switch {
 	case bytes.Contains(have, []byte("[PROJECT_NAME]")):
 		opts.line("speckit", opts.Styles.Step, "constitution set to the unslop principles")
+		state.Files[constitutionPath] = normalizedHash([]byte(rendered))
 		return os.WriteFile(path, []byte(rendered), 0o644)
 	case withoutDateLine(string(have)) == withoutDateLine(opts.Constitution):
 		opts.line("speckit", opts.Styles.Step, "constitution already up to date")
+		state.Files[constitutionPath] = normalizedHash(have)
 		return nil
 	default:
 		opts.line("speckit", opts.Styles.Warn, "constitution exists and differs -> constitution.md.unslop-new")
@@ -399,15 +410,22 @@ func withoutDateLine(s string) string {
 	return strings.Join(keep, "\n")
 }
 
+// manifest is .unslop.json. Files, Settings and Mise record what unslop
+// wrote, so `unslop update` can tell the project's edits from an older
+// release (see docs/update.md). A manifest without files is a legacy install.
 type manifest struct {
-	Version string `json:"version"`
-	SpecKit bool   `json:"speckit"`
-	Lite    bool   `json:"lite"`
-	Stack   string `json:"stack"`
+	Version  string              `json:"version"`
+	SpecKit  bool                `json:"speckit"`
+	Lite     bool                `json:"lite"`
+	Stack    string              `json:"stack"`
+	Files    map[string]string   `json:"files"`              // path -> normalizedHash
+	Settings map[string][]string `json:"settings,omitempty"` // settings.json entries by their place
+	Mise     map[string]string   `json:"mise,omitempty"`     // mise.toml [tools] keys and values
 }
 
-func writeManifest(opts Options, target string) error {
-	data, err := json.MarshalIndent(manifest{Version: opts.Version, SpecKit: opts.SpecKit, Lite: opts.Lite, Stack: opts.StackName}, "", "  ")
+func writeManifest(opts Options, target string, state manifest) error {
+	state.Version, state.SpecKit, state.Lite, state.Stack = opts.Version, opts.SpecKit, opts.Lite, opts.StackName
+	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
