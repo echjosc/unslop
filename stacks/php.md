@@ -10,6 +10,12 @@ setup:
 dev:
     php -S localhost:8080 -t public    # or your app server (FrankenPHP, Docker)
 
+fix:
+    vendor/bin/php-cs-fixer fix        # without --allow-risky=yes
+
+test:
+    vendor/bin/phpunit --testsuite unit --testdox
+
 check-fast:
     vendor/bin/php-cs-fixer fix --dry-run --diff
     vendor/bin/phpstan analyse --memory-limit=1G

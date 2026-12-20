@@ -12,6 +12,8 @@ d1_binding := "DB"
 setup: _unslop-setup
 dev: _unslop-dev
 reset: _unslop-reset
+fix: _unslop-fix
+test: _unslop-test
 check-fast: _unslop-check-fast
 check: _unslop-check
 
@@ -27,6 +29,12 @@ _unslop-dev:
 _unslop-reset:
     rm -rf .wrangler/state
     @just _migrate-local
+
+_unslop-fix:
+    pnpm biome check --write  # formatting, import order and Biome's safe fixes; never --unsafe
+
+_unslop-test:
+    pnpm vitest run --reporter=verbose   # fails while Vitest isn't installed or there are no test files
 
 _unslop-check-fast:
     pnpm biome check
@@ -87,7 +95,7 @@ The fresh app fails `pnpm biome check` before you change anything: the generated
 
 ```sh
 pnpm biome migrate --write   # update biome.json to the installed Biome ("no migration needed" is fine)
-pnpm biome check --write     # apply formatting and import order
+just fix                     # apply formatting, import order and Biome's safe fixes
 ```
 
 One error remains in `src/routes/__root.tsx`, and it depends on the framework:
@@ -111,7 +119,7 @@ Add Vitest, which `just check` requires:
 pnpm add -D vitest
 ```
 
-There are no tests until the first feature adds them, so `just check-fast` and `just check` fail with "no tests yet" until then. That's on purpose: don't add a placeholder test to turn them green.
+There are no tests until the first feature adds them, so `just check-fast`, `just check` and `just test` fail with "no tests yet" until then. That's on purpose: don't add a placeholder test to turn them green.
 
 On Solid, component tests need Solid's Vite plugin in `vitest.config.ts` (`vite-plugin-solid`, which the scaffold already installs), or Vitest fails to parse their JSX. The plugin runs tests in jsdom, so add it too, or every Vitest run fails with "Cannot find dependency 'jsdom'":
 

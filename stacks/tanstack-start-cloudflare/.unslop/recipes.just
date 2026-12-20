@@ -19,6 +19,12 @@ dev: _unslop-dev
 # Reset local state: Wrangler's local storage, then the D1 migrations again
 reset: _unslop-reset
 
+# Apply formatting and Biome's safe lint fixes (never its unsafe ones)
+fix: _unslop-fix
+
+# Run the unit tests with verbose output
+test: _unslop-test
+
 # Lint, format, build, typecheck and unit tests. Should take seconds.
 check-fast: _unslop-check-fast
 
@@ -41,6 +47,16 @@ _unslop-reset:
     rm -rf .wrangler/state
     @just _migrate-local
 
+[private]
+_unslop-fix:
+    pnpm biome check --write
+
+[private]
+_unslop-test:
+    if [ ! -x node_modules/.bin/vitest ]; then echo "unslop: Vitest isn't installed. Add it with: pnpm add -D vitest, and keep vitest.config.ts: it runs unit tests without the Cloudflare plugin, which crashes Vitest." >&2; exit 1; fi
+    @just _require-tests
+    pnpm vitest run --reporter=verbose
+
 # vite build is the production build, and it regenerates src/routeTree.gen.ts so new route files typecheck. The router CLI (tsr generate) leaves out TanStack Start's Register block, so it can't.
 [private]
 _unslop-check-fast:
@@ -55,9 +71,12 @@ _unslop-check: check-fast
 
 # Run unit tests, failing with a clear message while there are none
 [private]
-_unit-tests:
-    @test_files=$(pnpm vitest list --filesOnly) && if [ -z "$test_files" ]; then echo "unslop: no tests yet: the first feature should add them. Vitest found no test files, so check-fast and check fail until it does." >&2; exit 1; fi
+_unit-tests: _require-tests
     pnpm vitest run
+
+[private]
+_require-tests:
+    @test_files=$(pnpm vitest list --filesOnly) && if [ -z "$test_files" ]; then echo "unslop: no tests yet: the first feature should add them. Vitest found no test files, so check-fast, check and test fail until it does." >&2; exit 1; fi
 
 # Apply D1 migrations locally, only if wrangler.jsonc declares a D1 database and migrations/ exists
 [private]

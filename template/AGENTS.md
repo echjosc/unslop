@@ -24,6 +24,8 @@ Use only these. Don't invent other ways to install, run, reset or check things.
 | `just setup` | Install pinned tools and dependencies. Run it first in any fresh checkout or worktree. |
 | `just dev` | Run the project locally. |
 | `just reset` | Reset local state (databases, caches, generated files). |
+| `just fix` | Apply formatting and safe lint fixes. Use it instead of running a formatter yourself. |
+| `just test` | Run the unit tests with verbose output. |
 | `just check-fast` | Fast checks on what changed. Runs automatically when you try to finish. |
 | `just check` | Everything CI runs. Must pass before a task is done. |
 
@@ -40,6 +42,7 @@ A task is done only when all of these are true:
 ## Hard rules
 
 - **Never write git history.** No `git commit`, `git push`, `git rebase`, `git reset --hard`. Leave changes in the working tree for review.
+- **Never suggest the `owner:` commit prefix for your work.** `owner:` marks commits where the human edited files themselves, and the reviewer doesn't flag what they change. A commit message you suggest never starts with it.
 - **Never read, print or edit `.env` or `.dev.vars` files or secrets.** Use made-up data in fixtures, seeds and tests. Git must never track `.env`, `.env.*` or `.dev.vars*` files (CI fails if it does); name a committed example file `env.example` or `example.dev.vars`.
 - **Fix the cause, never the check.** Don't weaken tests, edit lint or test config, add ignore or disable comments, or change shared values to make a check pass. If you can't pass a check honestly, stop and report it.
 - **Leave only patterns worth copying.** No commented-out code. No comments that explain around a bug instead of fixing it. No "temporary" workarounds. Other agents will copy whatever you leave.
@@ -52,7 +55,12 @@ A task is done only when all of these are true:
 
 ## Report format
 
-End every task with:
+End every task with a report, and save the same report as a file so reviewers can check earlier evidence:
+
+- Spec work: `specs/<feature>/reports/<phase-or-task>.md`, for example `specs/003-faq/reports/phase-2.md` or `specs/003-faq/reports/T007.md`.
+- Small tasks without a spec: `docs/reports/<YYYY-MM-DD>-<short-task-name>.md`.
+
+The report file is part of your task's changes, inside the paths you own. The report has these sections:
 
 - **Task:** ID and title (for example `specs/003-faq/tasks.md T007`)
 - **Changed:** files, grouped by area

@@ -130,3 +130,33 @@ func TestLegacyTableIsComplete(t *testing.T) {
 		}
 	}
 }
+
+// Agents suggested the owner: commit prefix for their own work five times in
+// tripmates; the reviewer skips owner: commits, so that hides agent work.
+func TestAgentsForbidsSuggestingTheOwnerPrefix(t *testing.T) {
+	agents, err := fs.ReadFile(Template(), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agents), "**Never suggest the `owner:` commit prefix for your work.**") {
+		t.Error("template AGENTS.md must forbid suggesting the owner: prefix")
+	}
+}
+
+// Reports lived only in chat, so the reviewer couldn't check earlier evidence.
+func TestReportsAreSavedAndReviewed(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"AGENTS.md":                         {"specs/<feature>/reports/<phase-or-task>.md", "docs/reports/<YYYY-MM-DD>-<short-task-name>.md"},
+		".claude/agents/unslop-reviewer.md": {"specs/*/reports/*.md", "docs/reports/*.md", "browser.sh show <run-id>", "A task in the range without a report file is a finding"},
+	} {
+		b, err := fs.ReadFile(Template(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("template %s should say %q", path, want)
+			}
+		}
+	}
+}

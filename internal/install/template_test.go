@@ -1,6 +1,7 @@
 package install
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +36,7 @@ func installInto(t *testing.T) string {
 func TestTemplateJustfileFailsLoudly(t *testing.T) {
 	requireTools(t, "just")
 	dir := installInto(t)
-	for _, recipe := range []string{"dev", "reset", "check-fast", "check"} {
+	for _, recipe := range []string{"dev", "reset", "fix", "test", "check-fast", "check"} {
 		cmd := exec.Command("just", recipe)
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
@@ -61,7 +62,7 @@ func TestStackJustfileHasEveryRecipe(t *testing.T) {
 		t.Fatalf("just --summary: %v %s", err, out)
 	}
 	recipes := strings.Fields(string(out))
-	for _, recipe := range []string{"setup", "dev", "reset", "check-fast", "check"} {
+	for _, recipe := range []string{"setup", "dev", "reset", "fix", "test", "check-fast", "check"} {
 		if !slices.Contains(recipes, recipe) {
 			t.Errorf("stack Justfile is missing recipe %s, has %v", recipe, recipes)
 		}
@@ -234,7 +235,7 @@ func TestStackCheckFastFailsClearlyWithNoTests(t *testing.T) {
 	requireTools(t, "bash", "just")
 	dir := installStack(t, true)
 	installVitest(t, dir)
-	for _, recipe := range []string{"check-fast", "check"} {
+	for _, recipe := range []string{"check-fast", "check", "test"} {
 		run := runStackRecipe(t, dir, recipe)
 		if run.err == nil {
 			t.Errorf("%s must fail while there are no test files", recipe)
@@ -245,6 +246,61 @@ func TestStackCheckFastFailsClearlyWithNoTests(t *testing.T) {
 		if strings.Contains(run.pnpm, "vitest run") {
 			t.Errorf("%s should stop before running Vitest, ran pnpm %q", recipe, run.pnpm)
 		}
+	}
+}
+
+// `just` is allow-listed for agents, so an argument passed through fix or test
+// to Biome or Vitest could load arbitrary config.
+func TestFixAndTestTakeNoArguments(t *testing.T) {
+	requireTools(t, "just")
+	for name, dir := range map[string]string{"template": installInto(t), "stack": installStack(t, true)} {
+		cmd := exec.Command("just", "--dump", "--dump-format", "json")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: just --dump: %v", name, err)
+		}
+		var dump struct {
+			Recipes map[string]struct {
+				Parameters []json.RawMessage `json:"parameters"`
+			} `json:"recipes"`
+		}
+		if err := json.Unmarshal(out, &dump); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, recipe := range []string{"fix", "test", "_unslop-fix", "_unslop-test"} {
+			r, ok := dump.Recipes[recipe]
+			if !ok {
+				t.Errorf("%s has no recipe %s", name, recipe)
+			} else if len(r.Parameters) != 0 {
+				t.Errorf("%s recipe %s takes %d parameters, want none", name, recipe, len(r.Parameters))
+			}
+		}
+	}
+}
+
+func TestStackFixAppliesOnlySafeFixes(t *testing.T) {
+	requireTools(t, "bash", "just")
+	if run := mustRunStackRecipe(t, installStack(t, true), "fix"); run.pnpm != "biome check --write\n" {
+		t.Errorf("fix ran pnpm %q, want only Biome's safe fixes", run.pnpm)
+	}
+}
+
+func TestStackTestRunsVitestVerbosely(t *testing.T) {
+	requireTools(t, "bash", "just")
+	dir := installStack(t, true)
+	run := runStackRecipe(t, dir, "test")
+	if run.err == nil {
+		t.Error("test must fail while Vitest isn't installed")
+	}
+	if !strings.Contains(run.output, "Add it with: pnpm add -D vitest") {
+		t.Errorf("test should say how to add Vitest, got:\n%s", run.output)
+	}
+
+	installVitest(t, dir)
+	writeRepoFile(t, dir, "src/example.test.ts", "")
+	if run := mustRunStackRecipe(t, dir, "test"); run.pnpm != "vitest list --filesOnly\nvitest run --reporter=verbose\n" {
+		t.Errorf("test ran pnpm %q, want only the verbose unit tests", run.pnpm)
 	}
 }
 

@@ -17,6 +17,12 @@ dev: _unslop-dev
 # Reset local state: databases, caches, generated files
 reset: _unslop-reset
 
+# Apply formatting and safe lint fixes
+fix: _unslop-fix
+
+# Run the unit tests with verbose output
+test: _unslop-test
+
 # Fast checks on what changed (lint, typecheck, unit tests). Should take seconds.
 check-fast: _unslop-check-fast
 
@@ -35,6 +41,14 @@ _unslop-dev:
 [private]
 _unslop-reset:
     @just _todo reset
+
+[private]
+_unslop-fix:
+    @just _todo fix
+
+[private]
+_unslop-test:
+    @just _todo test
 
 [private]
 _unslop-check-fast:

@@ -13,7 +13,7 @@ The method is in [METHOD.md](METHOD.md).
 A coding agent is a model plus a harness: everything around the model that shapes what it does. Claude Code is a harness. unslop is the layer you add on top, per repo:
 
 - **Rules:** `AGENTS.md`, contracts, a Spec Kit constitution
-- **Gates:** a five-command contract (`just setup / dev / reset / check-fast / check`) and a Stop hook that won't let an agent finish while `check-fast` fails
+- **Gates:** a command contract (`just setup / dev / reset / fix / test / check-fast / check`) and a Stop hook that won't let an agent finish while `check-fast` fails
 - **Guardrails:** permissions that block git history rewrites, pushes and secret files
 - **Skills:** verify like a user, climb the correction ladder, garden the repo
 - **A reviewer agent:** read-only fresh eyes on every diff
@@ -54,7 +54,7 @@ unslop --help
 Then:
 
 1. Fill in "What this repo is" in `AGENTS.md`.
-2. Implement the five recipes. They come from `.unslop/recipes.just`, which unslop manages, and fail loudly until you define each one in the `Justfile`: a recipe there replaces unslop's. See [stacks/](stacks/) for Astro, frontend, Go and PHP starting points. Skip this if you used `--stack`.
+2. Implement the seven recipes. They come from `.unslop/recipes.just`, which unslop manages, and fail loudly until you define each one in the `Justfile`: a recipe there replaces unslop's. See [stacks/](stacks/) for Astro, frontend, Go and PHP starting points. Skip this if you used `--stack`.
 3. `just setup && just check`
 4. Break something on purpose and make sure `just check-fast` catches it.
 
@@ -66,7 +66,7 @@ Then:
 AGENTS.md                         rules every agent follows; unslop's sit between markers, yours go outside them
 CLAUDE.md                         points Claude Code at AGENTS.md
 ROADMAP.md                        Now / Next / Later / Done
-Justfile                          the five-command contract: imports unslop's recipes, and yours override them
+Justfile                          the command contract: imports unslop's recipes, and yours override them
 .unslop/recipes.just              unslop's recipes (placeholders, or the stack's); don't edit, override in the Justfile
 mise.toml                         just, jq, uv, and unslop pinned to the version that ran init
 contracts/README.md               where building-block contracts go
@@ -90,7 +90,7 @@ Spec Kit is set up by default: it adds `.specify/` and its `/speckit-*` skills, 
 1. Pick the next feature from `ROADMAP.md`.
 2. Plan it: `/speckit-specify`, `/speckit-plan`, `/speckit-tasks`. You review the spec. (Skip this for a change that's a single small task, like a typo or one-file fix.)
 3. Run tasks. `[P]` tasks can run in parallel, each in its own worktree (a tool like Claude Squad helps). Everything else runs in order.
-4. Each agent builds, passes `check-fast`, verifies with evidence, and reports.
+4. Each agent builds, passes `check-fast`, verifies with evidence, and reports, saving the report in the repo (`specs/<feature>/reports/`, or `docs/reports/` for a small task) so the reviewer can check its evidence.
 5. PR → CI → `unslop-reviewer` → you review → merge.
 6. Every recurring finding climbs the ladder: a check beats a rule, and a rule beats a review comment.
 

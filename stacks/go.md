@@ -10,6 +10,12 @@ setup:
 dev:
     go run ./cmd/<app>
 
+fix:
+    gofmt -w .
+
+test:
+    go test -v ./...
+
 check-fast:
     gofmt -l . | (! grep .)       # fails if any file needs formatting
     go vet ./...

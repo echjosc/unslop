@@ -10,6 +10,13 @@ setup:
 dev:
     pnpm dev
 
+fix:
+    pnpm exec prettier --write .
+    pnpm exec eslint --fix .   # safe fixes only; never --fix-type suggestion
+
+test:
+    pnpm vitest run --reporter=verbose
+
 check-fast:
     pnpm turbo run lint typecheck test --affected --continue   # or plain pnpm scripts without Turborepo
 
