@@ -10,7 +10,7 @@
 ## Next
 
 - update phase 6 (docs/update.md): one plan-then-apply engine for init and update; no specify-cli line in mise.toml under --no-speckit; template settings deny `git add`
-- Machine-readable owned paths per task, checked against the diff (suggested by the reviewer in both tripmates 001 and 002)
+- Machine-readable owned paths per task, checked against the diff; also check that every finished tasks.md phase has a report file, and that projects don't add parameters to fix/test (reviewer suggestions in tripmates 001, 002 and the v0.5.0 batch)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
 
