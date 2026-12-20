@@ -7,6 +7,8 @@
 - Template AGENTS.md: agents never suggest the `owner:` commit prefix for their own work (agents suggested it five times across unslop and tripmates)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
+- Stack recipes: `just fix` (apply formatting and safe lint fixes) and `just test` (unit tests, verbose), so agents don't go off-road to format or to watch tests fail first (tripmates 002 Phase 2)
+- browser.sh: an expect step (selector exists / attribute equals / text contains) and a way to read an input's value and reuse it in a later step, so agents stop using clicks as assertions and curl to read values (tripmates 002)
 
 ## Later
 
@@ -27,6 +29,7 @@
 - browser.sh engine: if chromedp gaps keep appearing (date inputs were the first), swap the engine to Playwright while keeping the scenario/evidence/check layer
 - .goreleaser.yaml: filter "^owner:" commits out of release changelogs
 - browser.sh: set range/color inputs; error message points checkboxes and radios to click
+- tanstack-start-cloudflare: `just db-query "<sql>"` opening the local D1 SQLite file with sqlite3 -readonly, so agents can inspect data without approval and without write access
 
 ## Done
 
