@@ -3,6 +3,7 @@ package browse
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"time"
@@ -102,13 +103,7 @@ func (p *page) run(step Step, r *StepResult) error {
 		if err := p.waitUntilReady(r); err != nil {
 			return err
 		}
-		if _, err := p.find(step.Fill.Element, "fill"); err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(p.ctx, defaultStepTimeout)
-		defer cancel()
-		_, err := chromedp.Call(ctx, input.InsertText, input.InsertTextParams{Text: *step.Fill.Value})
-		return err
+		return p.fill(*step.Fill)
 	case step.Click != nil:
 		if err := p.waitUntilReady(r); err != nil {
 			return err
@@ -181,6 +176,7 @@ type found struct {
 	Wait   string  `json:"wait"`
 	Error  string  `json:"error"`
 	Name   string  `json:"name"`
+	Sets   bool    `json:"sets"` // fill sets the value instead of typing it
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
 	Width  float64 `json:"width"`
@@ -213,6 +209,37 @@ func (p *page) find(el Element, action string) (found, error) {
 		return nil
 	})
 	return f, err
+}
+
+// fill types the value into a text field, or sets it on a <select> or a date
+// or time input, where typing does nothing. Either way the step fails unless
+// the field holds the value afterwards.
+func (p *page) fill(f Fill) error {
+	el, err := p.find(f.Element, "fill")
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, defaultStepTimeout)
+	defer cancel()
+	if el.Sets {
+		problem, err := chromedp.Run(ctx, chromedp.Evaluate[string](call(setValueScript, f.Element, *f.Value)))
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return errors.New(problem)
+		}
+	} else if _, err := chromedp.Call(ctx, input.InsertText, input.InsertTextParams{Text: *f.Value}); err != nil {
+		return err
+	}
+	problem, err := chromedp.Run(ctx, chromedp.Evaluate[string](call(filledScript, f.Element, *f.Value), chromedp.EvalAwaitPromise))
+	if err != nil {
+		return err
+	}
+	if problem != "" {
+		return errors.New(problem)
+	}
+	return nil
 }
 
 func (p *page) click(c Click) error {
@@ -430,9 +457,11 @@ const describeJS = `const describe = (el) => {
   return s;
 };`
 
-const findScript = `function (loc, action) {
-  ` + describeJS + `
-  const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+// locateJS defines locate(loc): the first visible element the locator
+// matches, or why there's none yet (wait) or never will be (error).
+const locateJS = describeJS + `
+const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+const locate = (loc) => {
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
@@ -461,15 +490,34 @@ const findScript = `function (loc, action) {
   if (!el) {
     return { wait: candidates.length ? candidates.length + " match, but none is visible" : "nothing matches" };
   }
+  return { el };
+};
+// Typing into these does nothing in Chrome, so fill sets their value instead.
+const setInputFormats = {
+  date: "yyyy-mm-dd, like 2027-06-01",
+  time: "hh:mm, like 09:30",
+  "datetime-local": "yyyy-mm-ddThh:mm, like 2027-06-01T09:30",
+  month: "yyyy-mm, like 2027-06",
+  week: "yyyy-Www, like 2027-W22",
+};
+const setsValue = (el) => el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type in setInputFormats);`
+
+const findScript = `function (loc, action) {
+  ` + locateJS + `
+  const located = locate(loc);
+  if (!located.el) return located;
+  const el = located.el;
   if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return { wait: describe(el) + " is disabled" };
   el.scrollIntoView({ block: "center", inline: "center" });
+  let sets = false;
   if (action === "fill") {
-    if (el.tagName === "SELECT") return { error: describe(el) + " is a <select>; fill types into text fields" };
+    if (el.tagName === "SELECT" && el.multiple) return { error: describe(el) + " is a <select multiple>; fill picks one option" };
     if (el.readOnly) return { wait: describe(el) + " is read-only" };
+    sets = setsValue(el);
     el.focus();
-    if (typeof el.select === "function") {
+    if (!sets && typeof el.select === "function") {
       el.select();
-    } else {
+    } else if (!sets) {
       const range = document.createRange();
       range.selectNodeContents(el);
       getSelection().removeAllRanges();
@@ -486,7 +534,56 @@ const findScript = `function (loc, action) {
       return { wait: describe(el) + " is covered by " + (hit ? describe(hit) : "nothing") };
     }
   }
-  return { ok: true, name: describe(el), x, y, width: r.width, height: r.height };
+  return { ok: true, name: describe(el), sets, x, y, width: r.width, height: r.height };
+}`
+
+// setValueScript sets a <select> (by an option's value or text) or a date or
+// time input the way the browser does when a user picks a value: through the
+// element's own value setter, which a framework's wrapper can't intercept,
+// then a bubbling input and change event, so the framework's handlers see it.
+const setValueScript = `function (loc, value) {
+  ` + locateJS + `
+  const located = locate(loc);
+  if (!located.el) return located.error || located.wait;
+  const el = located.el;
+  let v = value;
+  if (el.tagName === "SELECT") {
+    const options = Array.from(el.options);
+    const option = options.find((o) => o.value === value) || options.find((o) => norm(o.text) === value);
+    if (!option) {
+      return describe(el) + " has no option with the value or text " + JSON.stringify(value) +
+        "; its options are " + options.map((o) => JSON.stringify(o.value) + " (" + norm(o.text) + ")").join(", ");
+    }
+    v = option.value;
+  }
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return "";
+}`
+
+// filledScript checks, after a pause for the framework to render, that the
+// filled element holds the value: a controlled field whose handler rejected
+// it, or a value in the wrong format, leaves something else there.
+const filledScript = `async function (loc, value) {
+  ` + locateJS + `
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const located = locate(loc);
+  if (!located.el) return "after the fill, " + (located.error || located.wait);
+  const el = located.el;
+  if (el.tagName === "SELECT") {
+    const option = el.selectedOptions[0];
+    if (option && (option.value === value || norm(option.text) === value)) return "";
+    return describe(el) + " shows " + (option ? JSON.stringify(norm(option.text)) : "no option") + " after the fill, not " + JSON.stringify(value);
+  }
+  const editable = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+  const shows = editable ? el.value : el.innerText;
+  if (editable ? shows === value : norm(shows) === norm(value)) return "";
+  let msg = describe(el) + " shows " + JSON.stringify(shows) + " after the fill, not " + JSON.stringify(value);
+  if (el.tagName === "INPUT" && el.type in setInputFormats) {
+    msg += "; an <input type=" + el.type + "> takes its value as " + setInputFormats[el.type];
+  }
+  return msg;
 }`
 
 const idleScript = `new Promise((resolve) => requestIdleCallback(() => resolve(true), { timeout: 2000 }))`

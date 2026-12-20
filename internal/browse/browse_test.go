@@ -95,6 +95,38 @@ func fixtureApp() http.Handler {
 				document.head.append(script);
 			});
 		</script></body></html>`))
+	// /controlled renders its fields from state, as React or Solid do: the
+	// page reads only state, and it writes state back into the fields every
+	// 50ms, so a value set without the input or change event a user's edit
+	// fires is lost. The date takes "input", the select only "change", and
+	// Guests accepts only digits.
+	mux.HandleFunc("GET /controlled", page(head+`
+		<form id="f">
+			<label for="start">Start date</label> <input id="start" type="date">
+			<label for="time">Meet at</label> <input id="time" type="time">
+			<label for="currency">Currency</label>
+			<select id="currency"><option value="">Pick one</option><option value="eur">Euro</option><option value="usd">US dollar</option></select>
+			<label for="guests">Guests</label> <input id="guests">
+			<button type="submit">Create trip</button>
+		</form>
+		<p id="status"></p>
+		<script>
+			const state = {start: "", time: "", currency: "", guests: ""};
+			const field = (id) => document.getElementById(id);
+			const render = () => { for (const id in state) field(id).value = state[id]; };
+			for (const id of ["start", "time", "guests"]) {
+				field(id).addEventListener("input", (event) => {
+					if (id !== "guests" || /^\d*$/.test(event.target.value)) state[id] = event.target.value;
+					render();
+				});
+			}
+			field("currency").addEventListener("change", (event) => { state.currency = event.target.value; render(); });
+			setInterval(render, 50);
+			field("f").addEventListener("submit", (event) => {
+				event.preventDefault();
+				field("status").textContent = "Created " + state.start + " " + state.time + " " + state.currency + " " + state.guests;
+			});
+		</script></body></html>`))
 	mux.HandleFunc("GET /hydrate.js", func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(time.Second)
 		w.Header().Set("Content-Type", "text/javascript")
@@ -453,6 +485,48 @@ func TestRunWaitsForALateHydratingPage(t *testing.T) {
 	}`)
 	if r.err != nil {
 		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+}
+
+// fill used to type into every field. Typing into a date input does nothing
+// in Chrome, yet the step reported ok and the framework never saw a value
+// (found on a Solid app); a <select> was refused.
+func TestRunFillsDateTimeAndSelectInputsTheFrameworkSees(t *testing.T) {
+	r := runScenario(t, `{
+		"viewports": ["phone", 1280],
+		"steps": [
+			{"goto": "/controlled"},
+			{"fill": {"label": "Start date", "value": "2027-06-01"}},
+			{"fill": {"label": "Meet at", "value": "09:30"}},
+			{"fill": {"label": "Currency", "value": "eur"}},
+			{"fill": {"label": "Guests", "value": "4"}},
+			{"click": {"text": "Create trip"}},
+			{"wait_for": {"text": "Created 2027-06-01 09:30 eur 4", "timeout_ms": 3000}},
+			{"fill": {"label": "Currency", "value": "US dollar"}},
+			{"click": {"text": "Create trip"}},
+			{"wait_for": {"text": "Created 2027-06-01 09:30 usd 4", "timeout_ms": 3000}}
+		]
+	}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+}
+
+// A fill used to report ok whatever the field held afterwards.
+func TestRunFailsAFillWhoseValueDoesNotStick(t *testing.T) {
+	for _, c := range []struct{ fill, want string }{
+		{`{"label": "Guests", "value": "two"}`, `shows "" after the fill, not "two"`},
+		{`{"label": "Start date", "value": "06/01/2027"}`, `<input type=date> takes its value as yyyy-mm-dd, like 2027-06-01`},
+		{`{"label": "Currency", "value": "yen"}`, `has no option with the value or text "yen"`},
+	} {
+		r := runScenario(t, `{"viewports": [1280], "steps": [{"goto": "/controlled"}, {"fill": `+c.fill+`}]}`)
+		if exitCode(r.err) != ExitFailed {
+			t.Fatalf("fill %s: exit %d, want %d\n%s", c.fill, exitCode(r.err), ExitFailed, r.out)
+		}
+		steps := r.viewport(t, "1280").Steps
+		if len(steps) != 2 || steps[1].OK || !strings.Contains(steps[1].Error, c.want) {
+			t.Errorf("fill %s: steps = %+v, want an error with %q", c.fill, steps, c.want)
+		}
 	}
 }
 

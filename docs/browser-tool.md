@@ -1,6 +1,6 @@
 # Browser verification tool
 
-`browser.sh` (in `template/.claude/skills/unslop-verify/bin/`) is how agents check pages of the local dev server in a real browser and bring back evidence a reviewer can check. The script only checks that `unslop` is installed and recent enough, then hands every argument to `unslop browse` (`cmd/unslop/main.go`, `internal/browse/`), which drives headless Chrome through chromedp over a pipe, with no debugging port.
+`browser.sh` (in `template/.claude/skills/unslop-verify/bin/`) is how agents check pages of the local dev server in a real browser and bring back evidence a reviewer can check. The script finds `unslop` and checks it's recent enough, then hands every argument to `unslop browse` (`cmd/unslop/main.go`, `internal/browse/`), which drives headless Chrome through chromedp over a pipe, with no debugging port.
 
 This file describes the tool as built. The agent-facing reference is `template/.claude/skills/unslop-verify/bin/README.md`; keep the two consistent.
 
@@ -16,6 +16,8 @@ browser.sh rerun --url URL RUN-ID          # run a stored run's scenario again, 
 - Before starting Chrome, `run` and `rerun` check that something answers at the URL, and exit 3 pointing at `devserver.sh start` if nothing does.
 - Chrome comes from `UNSLOP_CHROME` or the usual install locations (`/Applications/Google Chrome.app`, Chromium, `google-chrome`, `chromium` on `PATH`). It's never downloaded.
 - A run id looks like `20261219-213356-a1b2c3` (UTC time plus 3 random bytes). `show` and `rerun` accept only that shape, so an id can't reach outside the evidence folder.
+
+The script runs the `unslop` that `mise which unslop` names, which is the version the repo's `mise.toml` pins. Without mise, or when mise has no `unslop` for the repo (say the pinned version isn't installed), it uses the one on `PATH` and says so on stderr, with mise's reason and the version it found.
 
 ## Exit codes
 
@@ -49,7 +51,7 @@ One JSON object. Unknown fields are errors, and every error names what to fix. S
 - **viewports:** `"phone"` is 375x812 at scale 3 with mobile emulation and touch; a number from 200 to 3840 is a desktop width, 800 high. No duplicates.
 - **steps,** each with exactly one action:
   - `goto`: a path starting with a single `/`. Never a full URL.
-  - `fill`: finds an element and replaces its value with `value` (non-empty). `<select>` is refused.
+  - `fill`: finds an element and replaces its value with `value` (non-empty). Text fields are typed into (Chrome's `Input.insertText`). A `<select>` and a `date`, `time`, `datetime-local`, `month` or `week` input, where typing does nothing, get the value through the element's own `value` setter followed by bubbling `input` and `change` events, the events a user's pick fires, so a framework's handlers see it. Such an input takes the value in its own format (`2027-06-01` for a date, `09:30` for a time); a `<select>` takes an option's value or its text. `<select multiple>` is refused. After 100ms, the step fails unless the field still holds the value: a controlled field whose handler rejected it, or a value in the wrong format, never reports ok.
   - `click`: finds an element and clicks it (taps it at phone width). `clicks` of 2 or 3 clicks again at once without re-finding the element, like a double click.
   - Elements are found by exactly one of `selector` (CSS), `label` (a `<label>`'s text or an `aria-label`) or `text` (the text of a button, link, `[role=button]`, `[role=link]`, submit or button input, or `summary`). The first visible match is used.
   - `wait_for`: a `path` (`*` matches one segment) or `text` on the page.
@@ -115,3 +117,8 @@ The output of `run` lists each step and check, and the sha256 of `page.txt`, `fi
 3. `show` and `rerun`, with `rerun_of` in run.json (`TestShowAndRerunAStoredRun`, `TestShowRejectsBadRunIDs`).
 4. The reviewer agent checks the quoted run id and hashes with `show`.
 5. The verify skill requires `browser.sh` for UI changes, with the run id and hashes in the report.
+
+## Fixes from use on tripmates
+
+1. `fill` on a date input reported ok but left the field empty, and the Solid app never saw a value. Date and time inputs and `<select>` are now set with input and change events, and every fill fails unless the field holds the value afterwards (`TestRunFillsDateTimeAndSelectInputsTheFrameworkSees`, `TestRunFailsAFillWhoseValueDoesNotStick`, against the controlled-field fixture `/controlled`).
+2. `browser.sh` ran an old `unslop` found on `PATH` instead of the pinned one. It now runs `mise which unslop` (`TestBrowserShRunsTheUnslopMiseTOMLPins`, `TestBrowserShFallsBackToPATHWhenMiseHasNoUnslop`).

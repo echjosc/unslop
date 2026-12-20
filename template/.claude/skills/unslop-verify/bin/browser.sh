@@ -25,8 +25,22 @@ case "${1:-}" in
 esac
 
 # The browser is driven by 'unslop browse', which reads these arguments as data.
-command -v unslop > /dev/null \
-  || missing "unslop isn't on PATH; it drives the browser for this script. Run 'just setup' (mise.toml pins it), or install it: mise use github:echjosc/unslop"
-unslop browse show --help > /dev/null 2>&1 \
-  || missing "$(unslop version) has no 'browse show' command. Update the unslop version in mise.toml, then run 'just setup'."
-exec unslop browse "$@"
+# Use the unslop mise.toml pins: an older one on PATH may lack what the
+# scenario needs. Without mise, or without the pinned version installed, fall
+# back to PATH and say so.
+if ! command -v mise > /dev/null; then
+  reason="mise isn't installed"
+elif ! mise_error=$(mise which unslop 2>&1 > /dev/null); then
+  reason="mise has no unslop for this repo (${mise_error%%$'\n'*})"
+else
+  unslop=$(mise which unslop)
+  reason=""
+fi
+if [ -n "$reason" ]; then
+  unslop=$(command -v unslop) \
+    || missing "unslop isn't on PATH and $reason; it drives the browser for this script. Run 'just setup' (mise.toml pins it), or install it: mise use github:echjosc/unslop"
+  echo "browser: $reason, so using $unslop from PATH ($("$unslop" version)), which may not be the version mise.toml pins. Run 'just setup' to install the pinned one." >&2
+fi
+"$unslop" browse show --help > /dev/null 2>&1 \
+  || missing "$("$unslop" version) has no 'browse show' command ($unslop). Update the unslop version in mise.toml, then run 'just setup'."
+exec "$unslop" browse "$@"
