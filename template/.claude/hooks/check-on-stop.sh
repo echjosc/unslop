@@ -12,10 +12,38 @@ count_file="${TMPDIR:-/tmp}/unslop-stop-${session}"
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 
+# A dev server left running from verification keeps its port busy. Warn, don't block.
+devserver=".claude/skills/unslop-verify/bin/devserver.sh"
+if [ -x "$devserver" ] && url=$("$devserver" url 2>/dev/null); then
+  echo "unslop: a dev server is still running at $url. Stop it when you're done: $devserver stop" >&2
+fi
+
+# Every changed path: unstaged, staged and untracked. --no-renames lists both
+# sides of a rename, so moving code into docs/ still counts as a code change.
+changed=$({
+  git -c core.quotePath=false diff --name-only --no-renames
+  git -c core.quotePath=false diff --cached --name-only --no-renames
+  git -c core.quotePath=false ls-files --others --exclude-standard
+} 2>/dev/null)
+
 # Nothing changed means nothing to check.
-if git diff --quiet 2>/dev/null && git diff --cached --quiet 2>/dev/null \
-  && [ -z "$(git ls-files --others --exclude-standard 2>/dev/null)" ]; then
+if [ -z "$changed" ]; then
   rm -f "$count_file"
+  exit 0
+fi
+
+# Docs and specs can't break the checks, and a failure unrelated to them would
+# only burn retries on spec and plan work.
+docs_only=1
+while IFS= read -r path; do
+  case "$path" in
+    specs/* | .specify/* | docs/* | *.md) ;;
+    *) docs_only=0 ;;
+  esac
+done <<< "$changed"
+if [ "$docs_only" = 1 ]; then
+  rm -f "$count_file"
+  echo "unslop: only docs and specs changed, so the Stop hook skipped check-fast." >&2
   exit 0
 fi
 

@@ -405,3 +405,39 @@ func TestDevServerFailsOutsideAGitRepo(t *testing.T) {
 		}
 	}
 }
+
+// runHook runs the installed Stop hook in the repo and returns its stderr.
+func (r *devRepo) runHook() string {
+	r.t.Helper()
+	cmd := exec.Command(filepath.Join(r.dir, ".claude/hooks/check-on-stop.sh"))
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+r.dir, "TMPDIR="+r.t.TempDir())
+	cmd.Stdin = strings.NewReader(`{"session_id":"unslop-test"}`)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		r.t.Fatalf("hook: %v\n%s", err, stderr.String())
+	}
+	return stderr.String()
+}
+
+func TestHookWarnsWhileDevServerRuns(t *testing.T) {
+	r := newDevRepo(t, "serve")
+	justfile := filepath.Join(r.dir, "Justfile")
+	dev, err := os.ReadFile(justfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(justfile, append(dev, "check-fast:\n    @true\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	url := strings.TrimSpace(r.mustRun("start"))
+
+	if stderr := r.runHook(); !strings.Contains(stderr, "a dev server is still running at "+url) {
+		t.Errorf("hook should warn about the running server, got: %s", stderr)
+	}
+	r.mustRun("stop")
+	if stderr := r.runHook(); strings.Contains(stderr, "dev server") {
+		t.Errorf("hook should not warn once the server stopped, got: %s", stderr)
+	}
+}

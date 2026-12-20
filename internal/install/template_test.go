@@ -357,3 +357,45 @@ func TestHookAllowsStopWhenCheckFastPasses(t *testing.T) {
 		t.Errorf("exit %d, want 0", code)
 	}
 }
+
+// Guards against burning all three attempts on spec-only work when check-fast
+// fails for a reason unrelated to the change.
+func TestHookSkipsCheckFastWhenOnlyDocsChanged(t *testing.T) {
+	r := newHookRepo(t)
+	for _, dir := range []string{"specs/001-trip", ".specify/memory", "docs"} {
+		if err := os.MkdirAll(filepath.Join(r.dir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.write("specs/001-trip/tasks.txt", "tasks\n")
+	r.write(".specify/memory/constitution.txt", "rules\n")
+	r.write("docs/diagram.svg", "<svg/>\n")
+	r.write("README.md", "readme\n")
+	r.git("add", "README.md")
+
+	code, stderr := r.stop()
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 when only docs and specs changed", code)
+	}
+	if !strings.Contains(stderr, "only docs and specs changed") {
+		t.Errorf("should say why it skipped, got: %s", stderr)
+	}
+	entries, _ := os.ReadDir(r.tmp)
+	if len(entries) != 0 {
+		t.Errorf("a skip must not count as a failed attempt, found %d counter files", len(entries))
+	}
+}
+
+func TestHookRunsCheckFastWhenDocsAndCodeChanged(t *testing.T) {
+	r := newHookRepo(t)
+	r.write("README.md", "readme\n")
+	r.write("main.go", "package main\n")
+
+	code, stderr := r.stop()
+	if code != 2 {
+		t.Fatalf("exit %d, want 2 when code changed alongside docs", code)
+	}
+	if !strings.Contains(stderr, "check-fast failed (attempt 1 of 3)") {
+		t.Errorf("should run check-fast, got: %s", stderr)
+	}
+}
