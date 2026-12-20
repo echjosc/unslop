@@ -177,7 +177,17 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 		return res, nil
 	}
 
-	if err := requireCommitted(target, steps); err != nil {
+	manifestPath := filepath.Join(target, ManifestFile)
+	newManifest, err := encodeManifest(updatedManifest(opts, old, steps))
+	if err != nil {
+		return res, err
+	}
+	currentManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return res, err
+	}
+	manifestChanges := !bytes.Equal(currentManifest, newManifest)
+	if err := requireCommitted(target, steps, manifestChanges); err != nil {
 		return res, err
 	}
 	for _, s := range steps {
@@ -193,8 +203,10 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 			}
 		}
 	}
-	if err := saveManifest(target, updatedManifest(opts, old, steps)); err != nil {
-		return res, err
+	if manifestChanges {
+		if err := os.WriteFile(manifestPath, newManifest, 0o644); err != nil {
+			return res, err
+		}
 	}
 	printUpdateSummary(opts, res, old, steps)
 	return res, nil
@@ -612,12 +624,20 @@ func planRemoved(target, rel, base string) (s updateStep, ok bool, err error) {
 
 // requireCommitted refuses to update when a file update would write has
 // uncommitted changes, so that afterwards git diff is exactly the update.
-func requireCommitted(target string, steps []updateStep) error {
-	paths := []string{ManifestFile}
+// .unslop.json counts only when its content would change, so rerunning
+// after an uncommitted update is a no-op rather than a refusal.
+func requireCommitted(target string, steps []updateStep, manifestChanges bool) error {
+	var paths []string
+	if manifestChanges {
+		paths = append(paths, ManifestFile)
+	}
 	for _, s := range steps {
 		if s.writes() {
 			paths = append(paths, s.rel)
 		}
+	}
+	if len(paths) == 0 {
+		return nil // git status with no paths would check the whole tree
 	}
 	out, err := runIn(target, "git", append([]string{"status", "--porcelain", "--"}, paths...)...)
 	if err != nil {
@@ -725,11 +745,15 @@ func printUpdateSummary(opts UpdateOptions, res UpdateResult, old manifest, step
 		if opts.DryRun {
 			fmt.Fprintln(opts.Out, "  Without --dry-run, update writes each new version to <file>.unslop-new and changes nothing else.")
 		}
-		fmt.Fprintln(opts.Out, "  Resolve each conflict, then run unslop update again, or run unslop update --force to replace them.")
+		fmt.Fprintln(opts.Out, "  Resolve each conflict, then run unslop update again. Or commit your edits, then run unslop update --force to replace them: it refuses while they're uncommitted.")
 		return
 	}
 	if opts.DryRun {
 		fmt.Fprintf(opts.Out, "\n%s %d to replace, add or remove, %d to merge, %s%d yours, 0 conflicts\n", heading, res.Changed, res.Merged, migrations(res, "%s, "), res.Kept)
+		if res.Migrated == 0 && res.Changed+res.Merged == 0 && old.Version == opts.Version {
+			fmt.Fprintln(opts.Out, "  Already up to date.")
+			return
+		}
 		if res.Migrated == 0 {
 			fmt.Fprintln(opts.Out, "  Review the changes above, then run: unslop update")
 			return

@@ -436,11 +436,19 @@ func writeManifest(opts Options, target string, state manifest) error {
 }
 
 func saveManifest(target string, state manifest) error {
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := encodeManifest(state)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(target, ManifestFile), append(data, '\n'), 0o644)
+	return os.WriteFile(filepath.Join(target, ManifestFile), data, 0o644)
+}
+
+func encodeManifest(state manifest) ([]byte, error) {
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
 
 func printSummary(opts Options, res Result) {

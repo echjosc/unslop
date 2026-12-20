@@ -202,6 +202,9 @@ func TestUpdateDriftIsAConflictThatChangesNothing(t *testing.T) {
 	if read(t, filepath.Join(dir, ManifestFile)) != manifestBefore {
 		t.Error("a conflict must leave .unslop.json alone")
 	}
+	if !strings.Contains(out.String(), "commit your edits, then run unslop update --force") {
+		t.Errorf("the conflict message should say --force needs the edits committed\n%s", out)
+	}
 
 	if err := os.Remove(filepath.Join(dir, hookPath+".unslop-new")); err != nil {
 		t.Fatal(err)
@@ -475,6 +478,58 @@ func TestUpdateSecondRunIsAllSame(t *testing.T) {
 	}
 	if status := git(t, dir, "status", "--porcelain"); status != "" {
 		t.Errorf("second run changed files:\n%s", status)
+	}
+}
+
+// Guards against the clean-tree gate counting .unslop.json when update
+// wouldn't change it, which made a rerun after an uncommitted update refuse.
+func TestUpdateSecondRunWithoutCommitIsANoOp(t *testing.T) {
+	old := copyFS(t, unslop.Template())
+	old[hookPath] = &fstest.MapFile{Data: []byte("old\n")}
+	dir := installOld(t, old, nil)
+	opts, _ := updateOpts(dir, unslop.Template())
+	mustUpdate(t, opts)
+	diffAfterFirstRun := git(t, dir, "diff")
+
+	opts, out := updateOpts(dir, unslop.Template())
+	res := mustUpdate(t, opts)
+	if res.Changed != 0 || res.Merged != 0 || !strings.Contains(out.String(), "Already up to date.") {
+		t.Errorf("second run = %+v, want a no-op\n%s", res, out)
+	}
+	if git(t, dir, "diff") != diffAfterFirstRun {
+		t.Error("the second run must not change anything")
+	}
+}
+
+func TestUpdateForceRefusesUncommittedEdits(t *testing.T) {
+	old := copyFS(t, unslop.Template())
+	old[hookPath] = &fstest.MapFile{Data: []byte("old\n")}
+	dir := installOld(t, old, nil)
+	writeRepoFile(t, dir, hookPath, "#!/usr/bin/env bash\necho my hook\n")
+
+	opts, _ := updateOpts(dir, unslop.Template())
+	opts.Force = true
+	if _, err := Update(opts); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Fatalf("want a refusal, got %v", err)
+	}
+	if read(t, filepath.Join(dir, hookPath)) != "#!/usr/bin/env bash\necho my hook\n" {
+		t.Error("--force must not replace uncommitted edits")
+	}
+}
+
+func TestUpdateDryRunWithNothingToChangeIsUpToDate(t *testing.T) {
+	old := copyFS(t, unslop.Template())
+	old[hookPath] = &fstest.MapFile{Data: []byte("old\n")}
+	dir := installOld(t, old, nil)
+	opts, _ := updateOpts(dir, unslop.Template())
+	mustUpdate(t, opts)
+	commitAll(t, dir)
+
+	opts, out := updateOpts(dir, unslop.Template())
+	opts.DryRun = true
+	mustUpdate(t, opts)
+	if !strings.Contains(out.String(), "Already up to date.") || strings.Contains(out.String(), "Review the changes above") {
+		t.Errorf("a dry run with nothing to change should say it's up to date\n%s", out)
 	}
 }
 
