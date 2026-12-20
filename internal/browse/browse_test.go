@@ -127,6 +127,27 @@ func fixtureApp() http.Handler {
 				field("status").textContent = "Created " + state.start + " " + state.time + " " + state.currency + " " + state.guests;
 			});
 		</script></body></html>`))
+	// /invite is a trip's invite page: its script fills in the join link
+	// after load, and Join marks the empty name field invalid 200ms later.
+	mux.HandleFunc("GET /invite", page(head+`
+		<p id="members" data-trip="lisbon">Ann (admin)</p>
+		<label for="link">Join link</label> <input id="link" readonly>
+		<label for="other">Other link</label> <input id="other" readonly value="http://example.com/trips/lisbon">
+		<form id="join">
+			<label for="name">Your name</label> <input id="name" aria-invalid="false">
+			<button type="button" id="join-button">Join</button>
+			<button type="button" id="copy" style="width:120px; height:40px">Copy link</button>
+		</form>
+		<div id="gone" style="display:none">hidden</div>
+		<script>
+			addEventListener("load", () => setTimeout(() => {
+				document.getElementById("link").value = location.origin + "/trips/" + document.getElementById("members").dataset.trip;
+			}, 200));
+			document.getElementById("join-button").addEventListener("click", () => setTimeout(() => {
+				const name = document.getElementById("name");
+				name.setAttribute("aria-invalid", name.value === "" ? "true" : "false");
+			}, 200));
+		</script></body></html>`))
 	mux.HandleFunc("GET /hydrate.js", func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(time.Second)
 		w.Header().Set("Content-Type", "text/javascript")
@@ -642,5 +663,99 @@ func TestRunFailsClearlyWhenNothingAnswers(t *testing.T) {
 	_, err = Run(context.Background(), Options{Dir: gitRepo(t), URL: "http://" + addr, Scenario: path, Chrome: executable, Out: &bytes.Buffer{}})
 	if exitCode(err) != ExitMissing || !strings.Contains(err.Error(), "devserver.sh start") {
 		t.Errorf("err = %v, want exit %d pointing at devserver.sh", err, ExitMissing)
+	}
+}
+
+func TestRunPassesEveryKindOfExpect(t *testing.T) {
+	r := runScenario(t, `{
+		"viewports": [1280],
+		"steps": [
+			{"goto": "/invite"},
+			{"expect": {"label": "Your name"}},
+			{"expect": {"selector": "#nowhere", "absent": true}},
+			{"expect": {"selector": "#gone", "absent": true}},
+			{"expect": {"label": "Your name", "attribute": {"name": "aria-invalid", "value": "false"}}},
+			{"click": {"text": "Join"}},
+			{"expect": {"label": "Your name", "attribute": {"name": "aria-invalid", "value": "true"}}},
+			{"expect": {"selector": "#members", "contains": "Ann (admin)"}},
+			{"expect": {"text": "Copy link", "width": 120, "height": 40}},
+			{"expect": {"text": "Copy link", "width": 120.8}}
+		]
+	}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+}
+
+func TestRunFailsEachKindOfExpectSayingWhatItFound(t *testing.T) {
+	for _, c := range []struct{ expect, want string }{
+		{`{"selector": "#nowhere"}`, "nothing matches"},
+		{`{"selector": "#members", "absent": true}`, "p#members is there and visible"},
+		{`{"label": "Your name", "attribute": {"name": "aria-invalid", "value": "true"}}`, `input#name has aria-invalid="false", not "true"`},
+		{`{"selector": "#members", "attribute": {"name": "title", "value": "Members"}}`, `p#members has no title attribute, want "Members"`},
+		{`{"selector": "#members", "contains": "Ben (admin)"}`, `p#members shows "Ann (admin)", which doesn't contain "Ben (admin)"`},
+		{`{"text": "Copy link", "width": 100}`, "button#copy is 120px wide and 40px high, want width 100px (within 1px)"},
+		{`{"text": "Copy link", "width": 120, "height": 30}`, "button#copy is 120px wide and 40px high, want width 120px and height 30px (within 1px)"},
+	} {
+		r := runScenario(t, `{"viewports": [1280], "steps": [{"goto": "/invite"}, {"expect": `+c.expect[:len(c.expect)-1]+`, "timeout_ms": 300}}]}`)
+		if exitCode(r.err) != ExitFailed {
+			t.Fatalf("expect %s: exit %d, want %d\n%s", c.expect, exitCode(r.err), ExitFailed, r.out)
+		}
+		steps := r.viewport(t, "1280").Steps
+		if len(steps) != 2 || steps[1].OK || !strings.Contains(steps[1].Error, c.want) {
+			t.Errorf("expect %s: steps = %+v, want an error with %q", c.expect, steps, c.want)
+		}
+	}
+}
+
+// Agents read a join link with curl, outside the browser, because a
+// scenario couldn't carry a value from one step to another.
+func TestRunReadsValuesIntoVariablesForLaterSteps(t *testing.T) {
+	r := runScenario(t, `{
+		"viewports": ["phone", 1280],
+		"steps": [
+			{"goto": "/invite"},
+			{"read": {"label": "Join link", "into": "link"}},
+			{"read": {"selector": "#members", "attribute": "data-trip", "into": "trip"}},
+			{"read": {"selector": "#members", "into": "owner"}},
+			{"fill": {"label": "Your name", "value": "Ben, invited by {{owner}}"}},
+			{"expect": {"selector": "#members", "contains": "{{owner}}"}},
+			{"goto": "{{link}}"},
+			{"wait_for": {"text": "Trip: {{trip}}"}}
+		]
+	}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+	for _, name := range []string{"phone", "1280"} {
+		vp := r.viewport(t, name)
+		link := r.rec.URL + "/trips/lisbon"
+		if vp.Steps[1].Note != `link = "`+link+`"` || vp.Steps[3].Note != `owner = "Ann (admin)"` || vp.Steps[6].Note != "opened "+link {
+			t.Errorf("%s: notes don't show what was read and opened: %+v", name, vp.Steps)
+		}
+		if !strings.HasSuffix(vp.FinalURL, "/trips/lisbon") {
+			t.Errorf("%s: final URL %s", name, vp.FinalURL)
+		}
+	}
+}
+
+func TestRunRefusesAGotoToAnotherOrigin(t *testing.T) {
+	r := runScenario(t, `{"viewports": [1280], "steps": [
+		{"goto": "/invite"},
+		{"read": {"label": "Other link", "into": "other"}},
+		{"goto": "{{other}}"}
+	]}`)
+	if exitCode(r.err) != ExitFailed {
+		t.Fatalf("exit %d, want %d\n%s", exitCode(r.err), ExitFailed, r.out)
+	}
+	vp := r.viewport(t, "1280")
+	want := `goto "http://example.com/trips/lisbon" isn't on the dev server's origin ` + r.rec.URL
+	if len(vp.Steps) != 3 || vp.Steps[2].OK || !strings.Contains(vp.Steps[2].Error, want) {
+		t.Errorf("steps = %+v, want an error with %q", vp.Steps, want)
+	}
+	for _, req := range vp.Requests {
+		if req.Path != "/invite" {
+			t.Errorf("a request left the invite page: %+v", req)
+		}
 	}
 }

@@ -88,6 +88,40 @@ type Step struct {
 	Click      *Click   `json:"click"`
 	WaitFor    *WaitFor `json:"wait_for"`
 	Screenshot *string  `json:"screenshot"`
+	Expect     *Expect  `json:"expect"`
+	Read       *Read    `json:"read"`
+}
+
+// Expect checks one thing about an element: that it's there (nothing else
+// set), Absent, has Attribute, Contains text, or has a Width and/or Height
+// (within sizeTolerance pixels). It waits up to the timeout for the check to
+// pass, then fails saying what it found instead.
+type Expect struct {
+	Element
+	Absent    bool       `json:"absent"`
+	Attribute *Attribute `json:"attribute"`
+	Contains  *string    `json:"contains"`
+	Width     *float64   `json:"width"`
+	Height    *float64   `json:"height"`
+}
+
+// Attribute is an attribute's name and the value it must have.
+type Attribute struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value"`
+}
+
+// sizeTolerance is how far, in CSS pixels, a measured width or height may be
+// from the expected one: enough for subpixel rounding, not for a real change.
+const sizeTolerance = 1
+
+// Read stores a field's value, or an element's text, or (with Attribute) one
+// of its attributes, in the variable Into. Later steps use it as {{name}} in
+// their values and in goto. It's plain text: substituted, never run.
+type Read struct {
+	Element
+	Attribute string `json:"attribute"`
+	Into      string `json:"into"`
 }
 
 // Element finds one element: by CSS selector, by its label (a <label> or
@@ -121,7 +155,11 @@ type WaitFor struct {
 	TimeoutMS int    `json:"timeout_ms"`
 }
 
-var screenshotName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var (
+	screenshotName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	variableName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	variableUse    = regexp.MustCompile(`\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}`)
+)
 
 // ParseScenario reads and checks a scenario. Every error names what to fix.
 func ParseScenario(data []byte) (Scenario, error) {
@@ -148,8 +186,9 @@ func ParseScenario(data []byte) (Scenario, error) {
 		return sc, errors.New(`no steps; start with {"goto": "/"}`)
 	}
 	shots := map[string]bool{"final": true}
+	vars := map[string]bool{}
 	for i, step := range sc.Steps {
-		if err := step.check(shots); err != nil {
+		if err := step.check(shots, vars); err != nil {
 			return sc, fmt.Errorf("step %d: %w", i+1, err)
 		}
 	}
@@ -223,19 +262,34 @@ func (m RequestMatch) String() string {
 	return s
 }
 
-func (s Step) check(shots map[string]bool) error {
+func (s Step) check(shots, vars map[string]bool) error {
 	set := 0
-	for _, isSet := range []bool{s.Goto != nil, s.Fill != nil, s.Click != nil, s.WaitFor != nil, s.Screenshot != nil} {
+	for _, isSet := range []bool{s.Goto != nil, s.Fill != nil, s.Click != nil, s.WaitFor != nil, s.Screenshot != nil, s.Expect != nil, s.Read != nil} {
 		if isSet {
 			set++
 		}
 	}
 	if set != 1 {
-		return fmt.Errorf("has %d actions; each step has exactly one of goto, fill, click, wait_for, screenshot", set)
+		return fmt.Errorf("has %d actions; each step has exactly one of goto, fill, click, wait_for, screenshot, expect, read", set)
+	}
+	for _, value := range s.values() {
+		for _, m := range variableUse.FindAllStringSubmatch(*value, -1) {
+			if !vars[m[1]] {
+				return fmt.Errorf(`{{%s}} isn't set by an earlier read step, like {"read": {"label": "Join link", "into": %q}}`, m[1], m[1])
+			}
+		}
 	}
 	switch {
 	case s.Goto != nil:
-		return checkPath(*s.Goto)
+		return checkGoto(*s.Goto)
+	case s.Expect != nil:
+		return s.Expect.check()
+	case s.Read != nil:
+		if !variableName.MatchString(s.Read.Into) {
+			return fmt.Errorf("read needs into, a variable name of letters, digits and _ (not starting with a digit), got %q", s.Read.Into)
+		}
+		vars[s.Read.Into] = true
+		return s.Read.Element.check()
 	case s.Fill != nil:
 		if s.Fill.Value == nil || *s.Fill.Value == "" {
 			return errors.New("fill needs a non-empty value")
@@ -261,13 +315,121 @@ func (s Step) check(shots map[string]bool) error {
 	}
 }
 
-// checkPath accepts a path on the dev server, like /trips/new?draft=1. Never a
-// full URL: every page comes from the server given with --url.
-func checkPath(p string) error {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
-		return fmt.Errorf("goto %q must be a path starting with a single /, like /trips/new", p)
+// values are the step's texts that may use {{name}} variables.
+func (s Step) values() []*string {
+	switch {
+	case s.Goto != nil:
+		return []*string{s.Goto}
+	case s.Fill != nil && s.Fill.Value != nil:
+		return []*string{s.Fill.Value}
+	case s.WaitFor != nil:
+		return []*string{&s.WaitFor.Text}
+	case s.Expect != nil && s.Expect.Contains != nil:
+		return []*string{s.Expect.Contains}
+	case s.Expect != nil && s.Expect.Attribute != nil && s.Expect.Attribute.Value != nil:
+		return []*string{s.Expect.Attribute.Value}
 	}
 	return nil
+}
+
+// substitute returns the step with each {{name}} in its values replaced by
+// the variable's text. ParseScenario checked that every name is read first.
+func (s Step) substitute(vars map[string]string) Step {
+	out := s
+	replace := func(v string) *string {
+		r := variableUse.ReplaceAllStringFunc(v, func(m string) string { return vars[m[2:len(m)-2]] })
+		return &r
+	}
+	switch {
+	case s.Goto != nil:
+		out.Goto = replace(*s.Goto)
+	case s.Fill != nil && s.Fill.Value != nil:
+		f := *s.Fill
+		f.Value = replace(*f.Value)
+		out.Fill = &f
+	case s.WaitFor != nil:
+		w := *s.WaitFor
+		w.Text = *replace(w.Text)
+		out.WaitFor = &w
+	case s.Expect != nil:
+		e := *s.Expect
+		if e.Contains != nil {
+			e.Contains = replace(*e.Contains)
+		}
+		if e.Attribute != nil && e.Attribute.Value != nil {
+			a := *e.Attribute
+			a.Value = replace(*a.Value)
+			e.Attribute = &a
+		}
+		out.Expect = &e
+	}
+	return out
+}
+
+// checkGoto accepts a path on the dev server, like /trips/new?draft=1, an
+// http:// URL (which must be on the dev server's origin when it runs), or a
+// value starting with a variable, like {{join_link}}, checked the same way.
+func checkGoto(p string) error {
+	if strings.HasPrefix(p, "{{") || strings.HasPrefix(p, "http://") {
+		return nil
+	}
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+		return fmt.Errorf("goto %q must be a path starting with a single /, like /trips/new, or a URL on the dev server's origin", p)
+	}
+	return nil
+}
+
+// gotoURL is the URL a goto opens: a path on origin, or a full URL that must
+// be on origin itself. Every page comes from the server given with --url.
+func gotoURL(origin, target string) (string, error) {
+	if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") {
+		return origin + target, nil
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.User != nil || u.Scheme+"://"+u.Host != origin {
+		return "", fmt.Errorf("goto %q isn't on the dev server's origin %s; goto only opens pages of the dev server", target, origin)
+	}
+	return target, nil
+}
+
+func (e Expect) check() error {
+	kinds := 0
+	for _, isSet := range []bool{e.Absent, e.Attribute != nil, e.Contains != nil, e.Width != nil || e.Height != nil} {
+		if isSet {
+			kinds++
+		}
+	}
+	if kinds > 1 {
+		return errors.New("expect checks one thing: absent, attribute, contains, or width and/or height (or nothing else, for an element that's there)")
+	}
+	switch {
+	case e.Attribute != nil && (e.Attribute.Name == "" || e.Attribute.Value == nil):
+		return errors.New(`expect attribute needs a name and a value, like {"name": "aria-invalid", "value": "true"}`)
+	case e.Contains != nil && *e.Contains == "":
+		return errors.New("expect contains needs non-empty text")
+	case e.Width != nil && *e.Width <= 0, e.Height != nil && *e.Height <= 0:
+		return errors.New("expect width and height must be more than 0 pixels")
+	}
+	return e.Element.check()
+}
+
+func (e Expect) String() string {
+	s := "expect " + e.Element.String()
+	switch {
+	case e.Absent:
+		return s + " absent"
+	case e.Attribute != nil:
+		return s + fmt.Sprintf(" %s=%q", e.Attribute.Name, *e.Attribute.Value)
+	case e.Contains != nil:
+		return s + fmt.Sprintf(" contains %q", *e.Contains)
+	}
+	if e.Width != nil {
+		s += fmt.Sprintf(" width %g", *e.Width)
+	}
+	if e.Height != nil {
+		s += fmt.Sprintf(" height %g", *e.Height)
+	}
+	return s
 }
 
 func (e Element) check() error {
@@ -329,6 +491,12 @@ func (s Step) String() string {
 		return "wait_for path=" + s.WaitFor.Path
 	case s.WaitFor != nil:
 		return fmt.Sprintf("wait_for text=%q", s.WaitFor.Text)
+	case s.Expect != nil:
+		return s.Expect.String()
+	case s.Read != nil && s.Read.Attribute != "":
+		return fmt.Sprintf("read %s %s into %s", s.Read.Element, s.Read.Attribute, s.Read.Into)
+	case s.Read != nil:
+		return fmt.Sprintf("read %s into %s", s.Read.Element, s.Read.Into)
 	default:
 		return "screenshot " + *s.Screenshot
 	}

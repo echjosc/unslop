@@ -76,6 +76,16 @@ func TestParseScenarioRejects(t *testing.T) {
 		"intercept typo":      {`{"viewports": ["phone"], "steps": [{"goto": "/"}], "intercept": [{"path": "/api", "delay": 10}]}`, `unknown field "delay"`},
 		"expect no count":     {`{"viewports": ["phone"], "steps": [{"goto": "/"}], "expect_requests": [{"path": "/api"}]}`, "expect_requests 1: needs a count"},
 		"expect bad path":     {`{"viewports": ["phone"], "steps": [{"goto": "/"}], "expect_requests": [{"path": "/[x", "count": 1}]}`, "syntax error in pattern"},
+		"https goto":          {`{"viewports": ["phone"], "steps": [{"goto": "https://localhost:3000/"}]}`, "must be a path"},
+		"two expectations":    {`{"viewports": ["phone"], "steps": [{"expect": {"text": "Go", "absent": true, "width": 10}}]}`, "expect checks one thing"},
+		"expect no locator":   {`{"viewports": ["phone"], "steps": [{"expect": {"absent": true}}]}`, "exactly one of selector, label, text"},
+		"attribute no value":  {`{"viewports": ["phone"], "steps": [{"expect": {"label": "Name", "attribute": {"name": "aria-invalid"}}}]}`, "needs a name and a value"},
+		"empty contains":      {`{"viewports": ["phone"], "steps": [{"expect": {"selector": "h1", "contains": ""}}]}`, "non-empty text"},
+		"zero width":          {`{"viewports": ["phone"], "steps": [{"expect": {"text": "Go", "width": 0}}]}`, "more than 0 pixels"},
+		"read without into":   {`{"viewports": ["phone"], "steps": [{"read": {"label": "Join link"}}]}`, "read needs into"},
+		"bad variable name":   {`{"viewports": ["phone"], "steps": [{"read": {"label": "Join link", "into": "1link"}}]}`, "read needs into"},
+		"unread variable":     {`{"viewports": ["phone"], "steps": [{"goto": "{{link}}"}]}`, "{{link}} isn't set by an earlier read step"},
+		"variable read later": {`{"viewports": ["phone"], "steps": [{"fill": {"label": "Name", "value": "{{who}}"}}, {"read": {"selector": "h1", "into": "who"}}]}`, "step 1: {{who}} isn't set"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -84,6 +94,70 @@ func TestParseScenarioRejects(t *testing.T) {
 				t.Errorf("err = %v, want it to contain %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestParseScenarioAcceptsExpectAndRead(t *testing.T) {
+	sc, err := ParseScenario([]byte(`{
+		"viewports": ["phone"],
+		"steps": [
+			{"goto": "/trips/new"},
+			{"read": {"label": "Join link", "into": "join_link"}},
+			{"read": {"selector": "a.invite", "attribute": "href", "into": "invite"}},
+			{"goto": "{{join_link}}"},
+			{"goto": "http://localhost:3000/trips"},
+			{"fill": {"label": "Name", "value": "Ben from {{invite}}"}},
+			{"expect": {"selector": "form"}},
+			{"expect": {"selector": "form", "absent": true}},
+			{"expect": {"label": "Name", "attribute": {"name": "aria-invalid", "value": "true"}}},
+			{"expect": {"selector": "ul", "contains": "Ben (admin)"}},
+			{"expect": {"text": "Copy link", "width": 96, "height": 32.5}},
+			{"wait_for": {"text": "{{invite}}"}}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range sc.Steps[1:] {
+		names = append(names, s.String())
+	}
+	want := `read label="Join link" into join_link|read selector="a.invite" href into invite|goto {{join_link}}|goto http://localhost:3000/trips|fill label="Name"|` +
+		`expect selector="form"|expect selector="form" absent|expect label="Name" aria-invalid="true"|expect selector="ul" contains "Ben (admin)"|` +
+		`expect text="Copy link" width 96 height 32.5|wait_for text="{{invite}}"`
+	if got := strings.Join(names, "|"); got != want {
+		t.Errorf("steps:\n got  %s\n want %s", got, want)
+	}
+	vars := map[string]string{"join_link": "http://localhost:3000/join/abc", "invite": "{{join_link}}"}
+	if got := *sc.Steps[3].substitute(vars).Goto; got != "http://localhost:3000/join/abc" {
+		t.Errorf("goto after substitution = %s", got)
+	}
+	// A variable's text is substituted once, never read again as a template.
+	if got := *sc.Steps[5].substitute(vars).Fill.Value; got != "Ben from {{join_link}}" {
+		t.Errorf("fill value after substitution = %s", got)
+	}
+	if *sc.Steps[5].Fill.Value != "Ben from {{invite}}" {
+		t.Errorf("substitute changed the parsed step: %s", *sc.Steps[5].Fill.Value)
+	}
+}
+
+func TestGotoURLStaysOnTheDevServer(t *testing.T) {
+	const origin = "http://localhost:3000"
+	for target, want := range map[string]string{
+		"/trips/new":                       origin + "/trips/new",
+		"http://localhost:3000/join/abc?x": "http://localhost:3000/join/abc?x",
+	} {
+		if got, err := gotoURL(origin, target); err != nil || got != want {
+			t.Errorf("gotoURL(%q) = %q, %v; want %q", target, got, err, want)
+		}
+	}
+	for _, target := range []string{
+		"http://example.com/join/abc", "http://localhost:4000/join", "https://localhost:3000/join",
+		"http://user@localhost:3000/join", "//example.com/x", "javascript:alert(1)", "join/abc", "",
+	} {
+		if _, err := gotoURL(origin, target); err == nil || !strings.Contains(err.Error(), "isn't on the dev server's origin http://localhost:3000") {
+			t.Errorf("gotoURL(%q) = %v, want a refusal", target, err)
+		}
 	}
 }
 

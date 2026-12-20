@@ -69,4 +69,6 @@ Scratch space is `.tmp/` (gitignored). Build with `go build -o .tmp/unslop ./cmd
 
 ## Report format
 
+End every task with a report, and save the same report as a file in `docs/reports/<YYYY-MM-DD>-<short-task-name>.md`, so reviewers can check earlier evidence. The report file is part of your task's changes. Sections:
+
 - **Task**, **Changed** (files by area), **Verified by** (commands and output), **Not done / deferred**, **Ladder suggestions**, **Decisions for you**

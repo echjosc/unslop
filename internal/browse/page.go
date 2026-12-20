@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/chromedp/cdproto/input"
@@ -29,7 +30,8 @@ type page struct {
 	res      *ViewportResult
 	checks   map[string]int // check+path -> index in res.Checks
 	traffic  *traffic
-	readyDoc float64 // performance.timeOrigin of the document waitUntilReady last waited for
+	readyDoc float64           // performance.timeOrigin of the document waitUntilReady last waited for
+	vars     map[string]string // variables set by read steps, by name
 }
 
 func runViewport(browserCtx context.Context, origin string, vp Viewport, sc Scenario, dir string) ViewportResult {
@@ -54,11 +56,11 @@ func runViewport(browserCtx context.Context, origin string, vp Viewport, sc Scen
 		return res
 	}
 
-	p := &page{ctx: ctx, origin: origin, vp: vp, dir: dir, res: &res, checks: map[string]int{}, traffic: traffic}
+	p := &page{ctx: ctx, origin: origin, vp: vp, dir: dir, res: &res, checks: map[string]int{}, traffic: traffic, vars: map[string]string{}}
 	for i, step := range sc.Steps {
 		start := time.Now()
 		r := StepResult{N: i + 1, Step: step.String()}
-		err := p.run(step, &r)
+		err := p.run(step.substitute(p.vars), &r)
 		r.MS = time.Since(start).Milliseconds()
 		r.OK = err == nil
 		if err != nil {
@@ -89,9 +91,16 @@ func (p *page) run(step Step, r *StepResult) error {
 	case step.Goto != nil:
 		ctx, cancel := context.WithTimeout(p.ctx, navigateTimeout)
 		defer cancel()
-		resp, err := chromedp.Run(ctx, chromedp.NavigateResponse(p.origin+*step.Goto))
+		target, err := gotoURL(p.origin, *step.Goto)
 		if err != nil {
 			return err
+		}
+		resp, err := chromedp.Run(ctx, chromedp.NavigateResponse(target))
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(*step.Goto, "/") {
+			r.Note = "opened " + target
 		}
 		r.Status = resp.Status
 		if err := p.waitUntilReady(r); err != nil {
@@ -109,6 +118,22 @@ func (p *page) run(step Step, r *StepResult) error {
 			return err
 		}
 		return p.click(*step.Click)
+	case step.Expect != nil:
+		if err := p.waitUntilReady(r); err != nil {
+			return err
+		}
+		return p.expect(*step.Expect)
+	case step.Read != nil:
+		if err := p.waitUntilReady(r); err != nil {
+			return err
+		}
+		value, err := p.read(*step.Read)
+		if err != nil {
+			return err
+		}
+		p.vars[step.Read.Into] = value
+		r.Note = fmt.Sprintf("%s = %q", step.Read.Into, value)
+		return nil
 	case step.WaitFor != nil:
 		if err := p.waitFor(*step.WaitFor); err != nil {
 			return err
@@ -176,7 +201,8 @@ type found struct {
 	Wait   string  `json:"wait"`
 	Error  string  `json:"error"`
 	Name   string  `json:"name"`
-	Sets   bool    `json:"sets"` // fill sets the value instead of typing it
+	Sets   bool    `json:"sets"`  // fill sets the value instead of typing it
+	Value  string  `json:"value"` // what a read step read
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
 	Width  float64 `json:"width"`
@@ -282,6 +308,44 @@ func (p *page) waitFor(w WaitFor) error {
 		}
 		return nil
 	})
+}
+
+// expect waits until the element passes the check. If it never does, the
+// error says what was found instead: nothing, an element that's still there,
+// another attribute value, other text, another size.
+func (p *page) expect(e Expect) error {
+	return poll(p.ctx, timeout(e.TimeoutMS), func(ctx context.Context) error {
+		f, err := chromedp.Run(ctx, chromedp.Evaluate[found](call(expectScript, e.Element, e, sizeTolerance)))
+		switch {
+		case err != nil:
+			return err
+		case f.Error != "":
+			return &finalError{errors.New(f.Error)}
+		case !f.OK:
+			return errors.New(f.Wait)
+		}
+		return nil
+	})
+}
+
+// read waits for the element and returns its non-empty value, text or
+// attribute.
+func (p *page) read(rd Read) (string, error) {
+	var value string
+	err := poll(p.ctx, timeout(rd.TimeoutMS), func(ctx context.Context) error {
+		f, err := chromedp.Run(ctx, chromedp.Evaluate[found](call(readScript, rd.Element, rd.Attribute)))
+		switch {
+		case err != nil:
+			return err
+		case f.Error != "":
+			return &finalError{errors.New(f.Error)}
+		case !f.OK:
+			return errors.New(f.Wait)
+		}
+		value = f.Value
+		return nil
+	})
+	return value, err
 }
 
 func (p *page) screenshot(name string) error {
@@ -584,6 +648,65 @@ const filledScript = `async function (loc, value) {
     msg += "; an <input type=" + el.type + "> takes its value as " + setInputFormats[el.type];
   }
   return msg;
+}`
+
+// expectScript checks one expectation; when it fails, wait says what the
+// page has instead. An element that matches but isn't visible counts as absent.
+const expectScript = `function (loc, exp, tolerance) {
+  ` + locateJS + `
+  const located = locate(loc);
+  if (located.error) return located;
+  if (exp.absent) {
+    return located.el ? { wait: describe(located.el) + " is there and visible" } : { ok: true };
+  }
+  if (!located.el) return located;
+  const el = located.el;
+  const name = describe(el);
+  if (exp.attribute) {
+    const want = exp.attribute.value;
+    const got = el.getAttribute(exp.attribute.name);
+    if (got === want) return { ok: true };
+    if (got === null) return { wait: name + " has no " + exp.attribute.name + " attribute, want " + JSON.stringify(want) };
+    return { wait: name + " has " + exp.attribute.name + "=" + JSON.stringify(got) + ", not " + JSON.stringify(want) };
+  }
+  if (exp.contains !== null) {
+    const text = norm(el.innerText);
+    if (text.includes(norm(exp.contains))) return { ok: true };
+    const shown = text.length > 300 ? text.slice(0, 300) + "..." : text;
+    return { wait: name + " shows " + JSON.stringify(shown) + ", which doesn't contain " + JSON.stringify(exp.contains) };
+  }
+  if (exp.width !== null || exp.height !== null) {
+    const r = el.getBoundingClientRect();
+    const off = (got, want) => want !== null && Math.abs(got - want) > tolerance;
+    if (!off(r.width, exp.width) && !off(r.height, exp.height)) return { ok: true };
+    const px = (n) => Math.round(n * 10) / 10 + "px";
+    const want = [];
+    if (exp.width !== null) want.push("width " + px(exp.width));
+    if (exp.height !== null) want.push("height " + px(exp.height));
+    return { wait: name + " is " + px(r.width) + " wide and " + px(r.height) + " high, want " + want.join(" and ") + " (within " + tolerance + "px)" };
+  }
+  return { ok: true };
+}`
+
+// readScript reads a field's value, an element's text, or an attribute. An
+// empty value isn't read yet: a field filled in by the page's script is
+// often empty at first.
+const readScript = `function (loc, attribute) {
+  ` + locateJS + `
+  const located = locate(loc);
+  if (!located.el) return located;
+  const el = located.el;
+  let value;
+  if (attribute) {
+    value = el.getAttribute(attribute);
+    if (value === null) return { wait: describe(el) + " has no " + attribute + " attribute" };
+  } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") {
+    value = el.value;
+  } else {
+    value = norm(el.innerText);
+  }
+  if (value === "") return { wait: describe(el) + " is empty" };
+  return { ok: true, value };
 }`
 
 const idleScript = `new Promise((resolve) => requestIdleCallback(() => resolve(true), { timeout: 2000 }))`

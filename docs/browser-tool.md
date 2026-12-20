@@ -50,12 +50,15 @@ One JSON object. Unknown fields are errors, and every error names what to fix. S
 
 - **viewports:** `"phone"` is 375x812 at scale 3 with mobile emulation and touch; a number from 200 to 3840 is a desktop width, 800 high. No duplicates.
 - **steps,** each with exactly one action:
-  - `goto`: a path starting with a single `/`. Never a full URL.
+  - `goto`: a path starting with a single `/`, or a full `http://` URL on the same origin as `--url` (typically a link read into a variable). Any other origin fails the step before Chrome navigates.
   - `fill`: finds an element and replaces its value with `value` (non-empty). Text fields are typed into (Chrome's `Input.insertText`). A `<select>` and a `date`, `time`, `datetime-local`, `month` or `week` input, where typing does nothing, get the value through the element's own `value` setter followed by bubbling `input` and `change` events, the events a user's pick fires, so a framework's handlers see it. Such an input takes the value in its own format (`2027-06-01` for a date, `09:30` for a time); a `<select>` takes an option's value or its text. `<select multiple>` is refused. After 100ms, the step fails unless the field still holds the value: a controlled field whose handler rejected it, or a value in the wrong format, never reports ok.
   - `click`: finds an element and clicks it (taps it at phone width). `clicks` of 2 or 3 clicks again at once without re-finding the element, like a double click.
   - Elements are found by exactly one of `selector` (CSS), `label` (a `<label>`'s text or an `aria-label`) or `text` (the text of a button, link, `[role=button]`, `[role=link]`, submit or button input, or `summary`). The first visible match is used.
   - `wait_for`: a `path` (`*` matches one segment) or `text` on the page.
   - `screenshot`: a full-page PNG called `<name>.png`. Names are letters, digits, `-` and `_`; `final` is taken.
+  - `expect`: finds an element (as above, with `selector`, `label` or `text`) and checks at most one thing about it. With nothing else, the element is there (visible). `"absent": true`: no visible element matches. `"attribute": {"name": "aria-invalid", "value": "true"}`: the attribute has exactly that value. `"contains": "Ben (admin)"`: the element's text contains it (whitespace collapsed). `"width"` and/or `"height"` in CSS pixels: the element's box is that size within 1px. It retries until the check passes or the timeout ends, then fails saying what it found: `nothing matches`, `p#members is there and visible`, `input#name has aria-invalid="false", not "true"`, `... has no title attribute`, `p#members shows "Ann (admin)", which doesn't contain "Ben (admin)"`, `button#copy is 120px wide and 40px high, want width 100px (within 1px)`.
+  - `read`: finds an element and stores its value in the variable named by `into` (letters, digits, `_`): an input's, textarea's or select's `value`, otherwise its text, or with `"attribute": "href"` that attribute. It waits until the value is non-empty. The step's `note` in run.json and the output shows what was read, like `link = "http://localhost:5173/join/abc"`.
+  - **Variables:** `{{name}}` in a `goto`, a `fill` value, a `wait_for` text, or an `expect` `contains` or attribute value is replaced with what an earlier `read` stored, in the same viewport. It's plain text substitution, done once: a value is never run, and `{{...}}` inside a read value isn't replaced again. A name no earlier step reads is a scenario error.
   - Waits default to 10s; `timeout_ms` changes one. A failed step stops that viewport's steps, but the final capture still happens.
 - **intercept:** picks requests to the dev server by `path` (`*` matches one segment), with optional `method` and `contains`. `delay_ms` (1 to 60000) holds each matching request; `status` (200 to 599) with an optional `body` answers it without the server. A JSON body is sent as `application/json`, anything else as text. The first matching intercept wins. An intercept that matched nothing fails the run.
 - **expect_requests:** same matching, plus `count`. Each viewport must make exactly that many matching requests, counted after in-flight requests finish.
@@ -93,13 +96,13 @@ unslop-evidence/<run-id>/
   1280/    page.txt  final.png  <screenshot>.png ...
 ```
 
-`run.json` has the run `id`, `url`, `started`/`finished`, `passed`, the `unslop` and `chrome` versions, and `git`: `head`, `dirty`, and the `diff_sha256` of `git diff HEAD` when dirty. It also keeps the `scenario` as given, and `rerun_of` when the run is a rerun. Then, for each viewport: `steps` (`n`, `step`, `ok`, `ms`, plus `status` for a goto, `file` for a screenshot, `note`, `error`), `checks`, `console`, `requests` (each page load, fetch and XHR to the dev server, with method, path, status, decoded base64 text, failure and what an intercept did), `final_url`, `files` (name to sha256) and `errors`.
+`run.json` has the run `id`, `url`, `started`/`finished`, `passed`, the `unslop` and `chrome` versions, and `git`: `head`, `dirty`, and the `diff_sha256` of `git diff HEAD` when dirty. It also keeps the `scenario` as given, and `rerun_of` when the run is a rerun. Then, for each viewport: `steps` (`n`, `step`, `ok`, `ms`, plus `status` for a goto, `file` for a screenshot, `note` (also what a `read` stored and the URL a `goto` with a full URL opened), `error`), `checks`, `console`, `requests` (each page load, fetch and XHR to the dev server, with method, path, status, decoded base64 text, failure and what an intercept did), `final_url`, `files` (name to sha256) and `errors`.
 
 The output of `run` lists each step and check, and the sha256 of `page.txt`, `final.png` and each screenshot, as `<viewport>/<file> sha256:<hash>`. `show` prints the same summary from run.json, plus the run's start time, versions and git state. It then hashes every file again; any mismatch or missing file is printed as `CHANGED` and exits 1.
 
 ## Safety rules
 
-- Only the local dev server: localhost URLs, path-only `goto`, and `intercept`/`expect_requests` that match only requests to that origin.
+- Only the local dev server: localhost URLs, `goto` to a path or a URL on the `--url` origin only (checked after variables are substituted), and `intercept`/`expect_requests` that match only requests to that origin.
 - Scenarios are data. There is no "eval" step, and the scenario never runs as a command. `browser.sh` is allow-listed in `.claude/settings.json` by prefix, so it passes its arguments to `unslop` as data and never runs them (`internal/install/browser_test.go` tests this).
 - Chrome is never downloaded. It uses a temporary profile per viewport, never the user's own.
 - Evidence is never written to the work tree. Run ids are validated before they're used as paths.
@@ -122,3 +125,10 @@ The output of `run` lists each step and check, and the sha256 of `page.txt`, `fi
 
 1. `fill` on a date input reported ok but left the field empty, and the Solid app never saw a value. Date and time inputs and `<select>` are now set with input and change events, and every fill fails unless the field holds the value afterwards (`TestRunFillsDateTimeAndSelectInputsTheFrameworkSees`, `TestRunFailsAFillWhoseValueDoesNotStick`, against the controlled-field fixture `/controlled`).
 2. `browser.sh` ran an old `unslop` found on `PATH` instead of the pinned one. It now runs `mise which unslop` (`TestBrowserShRunsTheUnslopMiseTOMLPins`, `TestBrowserShFallsBackToPATHWhenMiseHasNoUnslop`).
+
+## Checking and reading the page (v0.5.0)
+
+On tripmates, agents worked around what scenarios couldn't do: clicking attribute selectors to prove an aria attribute, `curl` to read a join link, `page.txt` to prove something was absent, and screenshot pixels to prove a button kept its size.
+
+1. The `expect` step checks that an element is there, is absent, has an attribute value, contains text, or has a size, and says what it found when it fails (`TestRunPassesEveryKindOfExpect`, `TestRunFailsEachKindOfExpectSayingWhatItFound`, fixture `/invite`).
+2. The `read` step stores a field's value, an element's text or an attribute in a variable that later steps use as `{{name}}` (`TestRunReadsValuesIntoVariablesForLaterSteps`). `goto` takes a full URL only on the `--url` origin (`TestRunRefusesAGotoToAnotherOrigin`, `TestGotoURLStaysOnTheDevServer`).
