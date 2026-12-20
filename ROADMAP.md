@@ -9,6 +9,7 @@
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
 - Stack recipes: `just fix` (apply formatting and safe lint fixes) and `just test` (unit tests, verbose), so agents don't go off-road to format or to watch tests fail first (tripmates 002 Phase 2)
 - browser.sh: an expect step (selector exists / attribute equals / text contains) and a way to read an input's value and reuse it in a later step, so agents stop using clicks as assertions and curl to read values (tripmates 002)
+- tanstack-start-cloudflare: a verify tool to call a server function directly (function name + JSON data → status and decoded body, with the right encoding and same-origin headers), so agents stop hand-building seroval bodies (needed in tripmates 001 and 002)
 
 ## Later
 
