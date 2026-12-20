@@ -1,16 +1,9 @@
 ## Now
 
-- Template fixes from tripmates 001:
-  - settings deny `Bash(just dev:*)` so agents must use devserver.sh (agents started just dev directly twice)
-  - settings deny reading `.dev.vars` and `.dev.vars.*`
-  - just check fails if git tracks any .env* or .dev.vars* file
-  - unslop-reviewer couldn't run devserver.sh (blocked by a permission check); fix so the reviewer can verify like a user
-  - owner edits look like agent edits in review; the reviewer treats "owner:" commits as approved
-
+- Browser verification tool (design first, then build): URL + viewport widths (with phone emulation) + steps (fill, click, wait) + request interception (delay, fail) → page text and PNGs; fails on a missing viewport meta tag or sideways scroll at 375px; evidence reviewers can check later (tripmates agents improvised one four times)
 
 ## Next
 
-- bin/browser.sh: URL + viewport width (with phone emulation) + steps (fill, click, wait for path) → page text and PNG; fails on a missing viewport meta tag or sideways scroll at 375px; evidence saved in specs/<feature>/evidence/ so reviewers can check it (tripmates agents improvised one four times)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
 
@@ -29,7 +22,6 @@
 - Pin tool versions (Spec Kit especially) instead of "latest"
 - tanstack-start-cloudflare stack: evaluate Cloudflare's `cf` CLI as a replacement for wrangler (wrangler now warns that `cf` 1.0 is the recommended default)
 - Weekly scheduled CI job: scaffold a fresh TanStack Start app with the stack and run check-fast, to catch scaffold drift
-- Template deny rules also block `.env.example` / `.dev.vars.example`; document the naming convention (e.g. `env.example`) in AGENTS.md or the stack notes
 
 ## Done
 
@@ -38,3 +30,4 @@
 - tanstack-start-cloudflare follow-ups: ship vitest.config.ts, Biome first-run step, Vitest message mentions the config (2026-12-19)
 - Stop hook: skip check-fast when only docs/specs changed; warn when a dev server is still running (2026-12-19)
 - tanstack-start-cloudflare: first-run lessons from tripmates (2026-12-19)
+- Template fixes from tripmates 001: deny just dev and .dev.vars, tracked-secret checks, reviewer runs devserver.sh, owner: commits (2026-12-19)
