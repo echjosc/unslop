@@ -129,6 +129,7 @@ var liteFiles = map[string]bool{
 	"AGENTS.md":                      true,
 	"CLAUDE.md":                      true,
 	"Justfile":                       true,
+	".unslop/recipes.just":           true,
 	".claude/settings.json":          true,
 	".claude/hooks/check-on-stop.sh": true,
 	".claude/skills/unslop-verify/bin/devserver.sh": true,
@@ -447,7 +448,7 @@ func printSummary(opts Options, res Result) {
 	}
 	steps := []string{"Fill in 'What this repo is' in AGENTS.md."}
 	if opts.Stack == nil {
-		steps = append(steps, "Implement the five recipes in the Justfile (see stacks/ in the unslop repo).")
+		steps = append(steps, "Implement the five recipes: define each one in the Justfile, replacing the placeholder from .unslop/recipes.just (see stacks/ in the unslop repo).")
 	} else {
 		steps = append(steps, "Follow the first-run notes for "+opts.StackName+": "+stackFirstRunURL(opts.StackName))
 	}

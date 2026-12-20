@@ -1,6 +1,6 @@
 # `unslop update` (design)
 
-Status: decisions recorded (see Decisions); phase 1 built, phases 2 to 5 not yet.
+Status: decisions recorded (see Decisions); phases 1 and 2 built, phases 3 to 5 not yet.
 
 `unslop update` upgrades the harness in a repo that already has unslop installed. Today the only way to upgrade is to re-run `unslop init`, which writes `<file>.unslop-new` for every file that differs, edited or not. Since `mise.toml` pins unslop, every release means hand-merging every harness file in every repo.
 

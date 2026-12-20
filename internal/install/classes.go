@@ -30,6 +30,7 @@ var classes = map[string]ownership{
 	".claude/skills/unslop-verify/bin/browser.sh":   owned,
 	".claude/skills/unslop-ladder/SKILL.md":         owned,
 	".claude/skills/unslop-garden/SKILL.md":         owned,
+	".unslop/recipes.just":                          owned,
 	constitutionPath:                                owned,
 
 	"ROADMAP.md":                  seeded,
@@ -38,9 +39,9 @@ var classes = map[string]ownership{
 	"CLAUDE.md":                   seeded,
 	".github/workflows/check.yml": seeded,
 	"vitest.config.ts":            seeded,
+	"Justfile":                    seeded,
 
 	"AGENTS.md":             shared,
-	"Justfile":              shared,
 	".claude/settings.json": shared,
 	"mise.toml":             shared,
 }

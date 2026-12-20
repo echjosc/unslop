@@ -47,7 +47,9 @@ func TestManifestRecordsOwnedAndSeededFiles(t *testing.T) {
 	for _, rel := range []string{
 		".claude/hooks/check-on-stop.sh",
 		".claude/skills/unslop-verify/bin/browser.sh",
+		".unslop/recipes.just",
 		"CLAUDE.md",
+		"Justfile",
 		".github/workflows/check.yml",
 		"vitest.config.ts",
 		constitutionPath,
@@ -57,10 +59,54 @@ func TestManifestRecordsOwnedAndSeededFiles(t *testing.T) {
 			t.Errorf("files[%s] = %q, want the hash of the installed file %s", rel, m.Files[rel], want)
 		}
 	}
-	for _, rel := range []string{"AGENTS.md", "Justfile", ".claude/settings.json", "mise.toml"} {
+	for _, rel := range []string{"AGENTS.md", ".claude/settings.json", "mise.toml"} {
 		if _, ok := m.Files[rel]; ok {
 			t.Errorf("shared file %s must not be recorded by hash", rel)
 		}
+	}
+}
+
+func TestManifestRecordsTheAgentsBlockOnly(t *testing.T) {
+	dir := t.TempDir()
+	opts, _ := testOpts(t, dir)
+	mustRun(t, opts)
+	m := readManifest(t, dir)
+
+	agents := read(t, filepath.Join(dir, "AGENTS.md"))
+	block, err := agentsBlock([]byte(agents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(block), "What this repo is") || !strings.Contains(string(block), "## Hard rules") {
+		t.Errorf("the block should hold unslop's rules and not the project's description, got:\n%s", block)
+	}
+	if m.Files[agentsBlockKey] != normalizedHash(block) {
+		t.Errorf("files[%s] = %q, want the hash of the block %s", agentsBlockKey, m.Files[agentsBlockKey], normalizedHash(block))
+	}
+	described := strings.Replace(agents, "## What this repo is\n", "## What this repo is\n\nA project of our own.\n", 1)
+	if got, err := agentsBlock([]byte(described)); err != nil || string(got) != string(block) {
+		t.Errorf("editing outside the markers changed the block (err %v)", err)
+	}
+}
+
+func TestAgentsBlockNeedsOneMarkerPair(t *testing.T) {
+	start := "<!-- unslop:start (managed) -->\n"
+	end := "<!-- unslop:end -->\n"
+	for name, content := range map[string]string{
+		"no markers":   "# AGENTS.md\n",
+		"no end":       start + "rules\n",
+		"no start":     "rules\n" + end,
+		"out of order": end + "rules\n" + start,
+		"two starts":   start + start + "rules\n" + end,
+		"two ends":     start + "rules\n" + end + end,
+	} {
+		if _, err := agentsBlock([]byte(content)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	got, err := agentsBlock([]byte("mine\r\n" + start + "rules\r\n" + end + "mine too\n"))
+	if err != nil || string(got) != "rules\n" {
+		t.Errorf("agentsBlock = %q, %v; want the line between the markers", got, err)
 	}
 }
 

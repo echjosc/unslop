@@ -30,7 +30,7 @@ go install github.com/echjosc/unslop/cmd/unslop@latest
 
 Or download the archive for your platform from [Releases](https://github.com/echjosc/unslop/releases). On macOS, a binary downloaded through a browser is blocked until you allow it: run `xattr -d com.apple.quarantine unslop`, or install with mise instead.
 
-The repos you install into need [mise](https://mise.jdx.dev): it installs everything else (just, jq, uv, Spec Kit).
+The repos you install into need [mise](https://mise.jdx.dev): it installs everything else (just, jq, uv, Spec Kit). The Justfile needs just 1.43.0 or later; the `mise.toml` unslop writes installs the latest.
 
 ## Use
 
@@ -39,30 +39,31 @@ cd ~/code/my-project
 unslop init --dry-run       # see what would change
 unslop init                 # add the harness, install tools, set up Spec Kit
 unslop init --no-speckit    # harness only, for tiny repos
-unslop init --lite          # only AGENTS.md, CLAUDE.md, the Justfile, the Stop hook, devserver.sh and scratch.sh (no Spec Kit)
-unslop init --stack tanstack-start-cloudflare   # a Justfile with working recipes instead of placeholders
+unslop init --lite          # only AGENTS.md, CLAUDE.md, the Justfile and its recipes, the Stop hook, devserver.sh and scratch.sh (no Spec Kit)
+unslop init --stack tanstack-start-cloudflare   # working recipes instead of placeholders
 unslop version
 unslop --help
 ```
 
 `unslop init` never overwrites. If a file already exists and differs, it writes `<file>.unslop-new` next to it for you to merge. It runs `mise install` only when it created `mise.toml` itself; if your repo already had one, merge it and run `just setup`. It records the installed version in `.unslop.json`.
 
-`--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, the Stop hook, `devserver.sh`, `scratch.sh`, `browser.sh` and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `Justfile` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
+`--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, `.unslop/recipes.just`, the Stop hook, `devserver.sh`, `scratch.sh`, `browser.sh` and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `.unslop/recipes.just` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
 
 Then:
 
 1. Fill in "What this repo is" in `AGENTS.md`.
-2. Implement the five recipes in the `Justfile`. They fail loudly until you do. See [stacks/](stacks/) for Astro, frontend, Go and PHP starting points. Skip this if you used `--stack`.
+2. Implement the five recipes. They come from `.unslop/recipes.just`, which unslop manages, and fail loudly until you define each one in the `Justfile`: a recipe there replaces unslop's. See [stacks/](stacks/) for Astro, frontend, Go and PHP starting points. Skip this if you used `--stack`.
 3. `just setup && just check`
 4. Break something on purpose and make sure `just check-fast` catches it.
 
 ## What gets installed
 
 ```
-AGENTS.md                         rules every agent follows
+AGENTS.md                         rules every agent follows; unslop's sit between markers, yours go outside them
 CLAUDE.md                         points Claude Code at AGENTS.md
 ROADMAP.md                        Now / Next / Later / Done
-Justfile                          the five-command contract
+Justfile                          the five-command contract: imports unslop's recipes, and yours override them
+.unslop/recipes.just              unslop's recipes (placeholders, or the stack's); don't edit, override in the Justfile
 mise.toml                         just, jq, uv, and unslop pinned to the version that ran init
 contracts/README.md               where building-block contracts go
 docs/FEATURE-MAP.md               how to reach and verify each feature

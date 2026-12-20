@@ -61,8 +61,14 @@ fi
 # A fresh project has no checks yet: check-fast is still the unslop placeholder.
 # Blocking then would only burn retries on spec and plan work, so let the agent
 # stop. CI's `just check` keeps failing loudly until the recipes are implemented.
-recipe=$(just --show check-fast 2>/dev/null || true)
-if [[ "$recipe" == *_todo* ]]; then
+# check-fast usually only depends on unslop's _unslop-check-fast, so follow its
+# dependencies: it's a placeholder if any recipe it runs uses _todo.
+placeholder=$(just --dump --dump-format json 2>/dev/null | jq -r '
+  .recipes as $all
+  | [ "check-fast" | recurse($all[.].dependencies[]?.recipe) ]
+  | any(.[]; . == "_todo" or ($all[.].body | tostring | contains("_todo")))
+' 2>/dev/null || true)
+if [ "$placeholder" = true ]; then
   rm -f "$count_file"
   echo "unslop: check-fast isn't implemented yet, so the Stop hook skipped it." >&2
   exit 0

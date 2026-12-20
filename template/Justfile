@@ -1,33 +1,5 @@
-# The unslop command contract.
-# Every repo implements these five recipes. Agents use only these, and CI runs `just check`.
-# Each recipe fails loudly until you implement it: a gate that silently passes is worse than none.
-
-[private]
-default:
-    @just --list
-
-# Install pinned tools and dependencies (safe to run repeatedly)
-setup:
-    mise install
-    @just _todo setup
-
-# Run the project locally
-dev:
-    @just _todo dev
-
-# Reset local state: databases, caches, generated files
-reset:
-    @just _todo reset
-
-# Fast checks on what changed (lint, typecheck, unit tests). Should take seconds.
-check-fast:
-    @just _todo check-fast
-
-# Everything CI runs: all checks, build, end-to-end and verification tests
-check:
-    @just _todo check
-
-[private]
-_todo name:
-    @echo "unslop: 'just {{name}}' is not implemented yet. Edit the Justfile (see the unslop stacks/ notes)." >&2
-    @exit 1
+# The unslop command contract. Recipes come from .unslop/recipes.just, which `unslop update` manages.
+# To change one, define a recipe with the same name below: yours wins. Add this repo's own recipes here too.
+set allow-duplicate-recipes
+set allow-duplicate-variables
+import '.unslop/recipes.just'

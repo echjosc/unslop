@@ -183,14 +183,11 @@ func TestStackMigratesOnlyWithD1AndMigrations(t *testing.T) {
 func TestStackD1BindingIsAVariable(t *testing.T) {
 	requireTools(t, "bash", "just")
 	dir := installStack(t, true)
-	justfile := filepath.Join(dir, "Justfile")
-	content := read(t, justfile)
-	if !strings.Contains(content, `d1_binding := "DB"`) {
-		t.Fatal(`Justfile should declare d1_binding := "DB"`)
+	if !strings.Contains(read(t, filepath.Join(dir, ".unslop/recipes.just")), `d1_binding := "DB"`) {
+		t.Fatal(`.unslop/recipes.just should declare d1_binding := "DB"`)
 	}
-	if err := os.WriteFile(justfile, []byte(strings.Replace(content, `d1_binding := "DB"`, `d1_binding := "MAIN"`, 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// The project sets it in its own Justfile, which overrides the import.
+	writeRepoFile(t, dir, "Justfile", read(t, filepath.Join(dir, "Justfile"))+"d1_binding := \"MAIN\"\n")
 	writeRepoFile(t, dir, "wrangler.jsonc", `{ "d1_databases": [] }`)
 	writeRepoFile(t, dir, "migrations/0001_init.sql", "")
 	if run := mustRunStackRecipe(t, dir, "reset"); run.pnpm != "wrangler d1 migrations apply MAIN --local\n" {
@@ -352,13 +349,22 @@ func TestHookAllowsStopWithNoChanges(t *testing.T) {
 	}
 }
 
+// useInstalledRecipes gives the repo a fresh install's Justfile and
+// .unslop/recipes.just, so check-fast is unslop's placeholder.
+func (r *hookRepo) useInstalledRecipes() {
+	r.t.Helper()
+	installed := filepath.Dir(filepath.Dir(filepath.Dir(r.hook)))
+	for _, rel := range []string{"Justfile", ".unslop/recipes.just"} {
+		writeRepoFile(r.t, r.dir, rel, read(r.t, filepath.Join(installed, rel)))
+	}
+}
+
+// A fresh install's check-fast only depends on _unslop-check-fast, and the
+// placeholder is in that recipe's body. The hook used to look for _todo in
+// check-fast alone, which would miss it and block every stop.
 func TestHookSkipsPlaceholderCheckFast(t *testing.T) {
 	r := newHookRepo(t)
-	justfile, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(r.hook))), "Justfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.write("Justfile", string(justfile))
+	r.useInstalledRecipes()
 	r.write("f.txt", "changed\n")
 
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -373,6 +379,36 @@ func TestHookSkipsPlaceholderCheckFast(t *testing.T) {
 	entries, _ := os.ReadDir(r.tmp)
 	if len(entries) != 0 {
 		t.Errorf("a skip must not count as a failed attempt, found %d counter files", len(entries))
+	}
+}
+
+// The hook follows check-fast's dependencies through the Justfile's overrides:
+// it skips only while unslop's placeholder would still run.
+func TestHookFollowsJustfileOverridesOfCheckFast(t *testing.T) {
+	for name, tc := range map[string]struct {
+		override string
+		skipped  bool
+	}{
+		"check-fast replaced":            {override: "check-fast:\n    @exit 1\n", skipped: false},
+		"_unslop-check-fast replaced":    {override: "_unslop-check-fast:\n    @exit 1\n", skipped: false},
+		"steps added to the placeholder": {override: "check-fast: _unslop-check-fast\n    @exit 1\n", skipped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHookRepo(t)
+			r.useInstalledRecipes()
+			r.write("Justfile", read(t, filepath.Join(r.dir, "Justfile"))+tc.override)
+			r.write("f.txt", "changed\n")
+			code, stderr := r.stop()
+			if tc.skipped {
+				if code != 0 || !strings.Contains(stderr, "isn't implemented yet") {
+					t.Errorf("exit %d, stderr %q: unslop's placeholder still runs, so the hook should skip", code, stderr)
+				}
+				return
+			}
+			if code != 2 || !strings.Contains(stderr, "just check-fast failed") {
+				t.Errorf("exit %d, stderr %q: want the implemented check-fast to run and block", code, stderr)
+			}
+		})
 	}
 }
 

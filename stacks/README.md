@@ -2,6 +2,8 @@
 
 The harness is the same in every repo. What changes per stack is what the five Justfile recipes run and which checks are worth adding first. These notes are starting points, not requirements.
 
+The recipes come from `.unslop/recipes.just`, which unslop manages, through an `import` in the Justfile. To implement or change a recipe, define one with the same name in the Justfile: yours replaces unslop's. To keep unslop's steps and add your own, depend on its private copy, for example `check-fast: _unslop-check-fast`. This needs just 1.43.0 or later (the first with the `[default]` attribute); unslop's `mise.toml` installs the latest.
+
 | Stack | Notes |
 |---|---|
 | Astro sites, Astro platforms | [astro.md](astro.md) |

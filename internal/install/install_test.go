@@ -239,7 +239,7 @@ func TestLiteInstallsOnlyTheCore(t *testing.T) {
 	mustRun(t, opts)
 
 	got := strings.Join(installedFiles(t, dir), " ")
-	want := ".claude/hooks/check-on-stop.sh .claude/settings.json .claude/skills/unslop-verify/bin/browser.sh .claude/skills/unslop-verify/bin/devserver.sh .claude/skills/unslop-verify/bin/scratch.sh AGENTS.md CLAUDE.md Justfile"
+	want := ".claude/hooks/check-on-stop.sh .claude/settings.json .claude/skills/unslop-verify/bin/browser.sh .claude/skills/unslop-verify/bin/devserver.sh .claude/skills/unslop-verify/bin/scratch.sh .unslop/recipes.just AGENTS.md CLAUDE.md Justfile"
 	if got != want {
 		t.Errorf("lite installed:\n  %s\nwant:\n  %s", got, want)
 	}
@@ -302,9 +302,18 @@ func stackOpts(t *testing.T, dir string) (Options, *bytes.Buffer) {
 	return opts, out
 }
 
-func stackJustfile(t *testing.T) string {
+func stackRecipes(t *testing.T) string {
 	t.Helper()
-	return stackFile(t, "Justfile")
+	return stackFile(t, ".unslop/recipes.just")
+}
+
+func templateFile(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := fs.ReadFile(unslop.Template(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func stackFile(t *testing.T, rel string) string {
@@ -320,17 +329,20 @@ func stackFile(t *testing.T, rel string) string {
 	return string(b)
 }
 
-func TestStackReplacesJustfile(t *testing.T) {
+func TestStackReplacesRecipes(t *testing.T) {
 	dir := t.TempDir()
 	opts, out := stackOpts(t, dir)
 	res := mustRun(t, opts)
 
-	justfile := read(t, filepath.Join(dir, "Justfile"))
-	if justfile != stackJustfile(t) {
-		t.Error("Justfile should be the stack's")
+	recipes := read(t, filepath.Join(dir, ".unslop/recipes.just"))
+	if recipes != stackRecipes(t) {
+		t.Error(".unslop/recipes.just should be the stack's")
 	}
-	if strings.Contains(justfile, "_todo") {
-		t.Error("a stack Justfile must not contain placeholders")
+	if strings.Contains(recipes, "_todo") {
+		t.Error("a stack's recipes must not contain placeholders")
+	}
+	if read(t, filepath.Join(dir, "Justfile")) != templateFile(t, "Justfile") {
+		t.Error("Justfile should be the template's, which imports the stack's recipes")
 	}
 	if want := templateFileCount(t) + 1; res.Added != want {
 		t.Errorf("added %d files, want the full template plus vitest.config.ts (%d)", res.Added, want)
@@ -478,18 +490,16 @@ func TestDevelopmentBuildPinsNoUnslopAndSaysSo(t *testing.T) {
 	}
 }
 
-func TestStackExistingJustfileIsNeverOverwritten(t *testing.T) {
+func TestStackExistingRecipesAreNeverOverwritten(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Justfile"), []byte("mine:\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeRepoFile(t, dir, ".unslop/recipes.just", "mine:\n")
 	opts, _ := stackOpts(t, dir)
 	mustRun(t, opts)
-	if got := read(t, filepath.Join(dir, "Justfile")); got != "mine:\n" {
-		t.Errorf("Justfile was changed to %q", got)
+	if got := read(t, filepath.Join(dir, ".unslop/recipes.just")); got != "mine:\n" {
+		t.Errorf(".unslop/recipes.just was changed to %q", got)
 	}
-	if got := read(t, filepath.Join(dir, "Justfile.unslop-new")); got != stackJustfile(t) {
-		t.Error("Justfile.unslop-new should be the stack's Justfile")
+	if got := read(t, filepath.Join(dir, ".unslop/recipes.just.unslop-new")); got != stackRecipes(t) {
+		t.Error(".unslop/recipes.just.unslop-new should be the stack's recipes")
 	}
 }
 
@@ -553,8 +563,8 @@ func TestLiteWithStack(t *testing.T) {
 	if got := len(installedFiles(t, dir)); got != len(liteFiles) {
 		t.Errorf("installed %d files, want %d", got, len(liteFiles))
 	}
-	if read(t, filepath.Join(dir, "Justfile")) != stackJustfile(t) {
-		t.Error("Justfile should be the stack's")
+	if read(t, filepath.Join(dir, ".unslop/recipes.just")) != stackRecipes(t) {
+		t.Error(".unslop/recipes.just should be the stack's")
 	}
 	if strings.Contains(out.String(), "Implement the five recipes") || strings.Contains(out.String(), "mise.toml") {
 		t.Errorf("next steps should skip recipes and mise.toml:\n%s", out)

@@ -1,6 +1,6 @@
 # TanStack Start on Cloudflare Workers
 
-`unslop init --stack tanstack-start-cloudflare` writes these recipes into the Justfile, and adds Node and pnpm to `mise.toml`.
+`unslop init --stack tanstack-start-cloudflare` writes these recipes into `.unslop/recipes.just`, which the Justfile imports, and adds Node and pnpm to `mise.toml`.
 
 ## Recipes
 
@@ -30,7 +30,7 @@ check: check-fast
     # fails while Vitest isn't installed; check-fast already built the app
 ```
 
-Set `d1_binding` at the top of the Justfile to your D1 binding's name if it isn't `DB`.
+Set `d1_binding := "..."` in the Justfile to your D1 binding's name if it isn't `DB`: it overrides the one in `.unslop/recipes.just`.
 
 `check-fast` regenerates the route tree with `vite build` because TanStack Router's CLI (`tsr generate`) writes a route tree without TanStack Start's `Register` block, so it can't stand in for the Start plugin. On a fresh app the build takes about two seconds.
 

@@ -1,10 +1,11 @@
 # AGENTS.md
 
-This repo follows the unslop method (`METHOD.md` in the unslop repo). These rules apply to every agent session, on every task.
-
 ## What this repo is
 
 <!-- Replace with 2–3 sentences: what this project is, who uses it, and anything an agent must know before touching it. -->
+
+<!-- unslop:start (managed by `unslop update`; put this repo's rules outside this block) -->
+This repo follows the unslop method (`METHOD.md` in the unslop repo). These rules apply to every agent session, on every task.
 
 ## How work flows
 
@@ -47,7 +48,7 @@ A task is done only when all of these are true:
 - **Tick boxes only when you own the phase.** If you were given a whole phase, you're the only session on the feature: mark each task `[X]` as it's done. If you were given specific task IDs, other sessions may be running in parallel: don't edit `tasks.md`. Either way, never edit `ROADMAP.md`; a human updates it.
 - **Stop anything you started, and only that.** Dev servers, watchers and background processes are stopped before you finish. Stop them by the process ID you started, never by name (`pkill -f`), because a name match also stops processes the human is running.
 - **No new dependencies** unless the task allows them. Name any you add, and why, in your report.
-- **Don't edit the harness** (`AGENTS.md`, `CLAUDE.md`, `contracts/`, `.specify/memory/constitution.md`, `.claude/`, the Justfile, CI) unless your task explicitly says to.
+- **Don't edit the harness** (`AGENTS.md`, `CLAUDE.md`, `contracts/`, `.specify/memory/constitution.md`, `.claude/`, the Justfile, `.unslop/`, CI) unless your task explicitly says to.
 
 ## Report format
 
@@ -60,3 +61,4 @@ End every task with:
 - **New dependencies:** none, or name + reason
 - **Ladder suggestions:** mistakes you made or saw that a check or rule could prevent next time
 - **Decisions for you:** anything a human must decide
+<!-- unslop:end -->
