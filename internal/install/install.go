@@ -1,7 +1,8 @@
 // Package install adds the unslop harness to a directory.
 //
 // It never overwrites: a file that already exists and differs gets the new
-// version written next to it as <file>.unslop-new for a human to merge.
+// version written next to it as <file>.unslop-new for a human to merge. A
+// repo unslop already installed is upgraded with Update instead.
 package install
 
 import (
@@ -77,6 +78,11 @@ func Run(opts Options) (Result, error) {
 	}
 	target, err := filepath.Abs(opts.Target)
 	if err != nil {
+		return res, err
+	}
+	if _, err := os.Stat(filepath.Join(target, ManifestFile)); err == nil {
+		return res, fmt.Errorf("unslop is already installed in %s (it has %s): run unslop update to upgrade it", target, ManifestFile)
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return res, err
 	}
 
@@ -330,7 +336,7 @@ func setupSpecKit(opts Options, target string, res *Result, state *manifest) err
 		if specify == nil {
 			res.SpecKitSkipped = true
 			opts.line("speckit", opts.Styles.Warn, "SKIPPED: Spec Kit isn't installed yet.")
-			fmt.Fprintln(opts.Out, "           Run 'just setup' in the target (mise installs it), then run 'unslop init' again.")
+			fmt.Fprintln(opts.Out, "           Run 'just setup' in the target (mise installs it), then set it up as the next steps say.")
 			return nil
 		}
 		opts.line("speckit", opts.Styles.Step, "running: specify init --here --integration claude")
@@ -462,7 +468,7 @@ func printSummary(opts Options, res Result) {
 		steps = append(steps, "Add your stack's tools to mise.toml, then run: just setup && just check")
 	}
 	if res.SpecKitSkipped {
-		steps = append(steps, "After 'just setup', run 'unslop init' again to set up Spec Kit.")
+		steps = append(steps, "After 'just setup', set up Spec Kit: specify init --here --integration claude. Commit, then run 'unslop update' to install the unslop constitution.")
 	}
 	steps = append(steps, "Open Claude Code here and trust the folder. Until you do, it ignores the allow rules in .claude/settings.json, so it asks permission for everything (every fresh clone too).")
 	fmt.Fprintln(opts.Out, "\n"+opts.Styles.Heading.render("Next steps:"))

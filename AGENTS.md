@@ -45,7 +45,7 @@ Everything in `template/` gets copied into other people's repos.
 
 Scratch space is `.tmp/` (gitignored). Build with `go build -o .tmp/unslop ./cmd/unslop`.
 
-- **Init:** `mkdir -p .tmp/a && .tmp/unslop init .tmp/a --dry-run` (all `add`, nothing written), then without `--dry-run` (files present, hook executable, `.unslop.json` written), then again (all `same`). For existing files, create one first and check that `<file>.unslop-new` appears and yours is untouched.
+- **Init:** `mkdir -p .tmp/a && .tmp/unslop init .tmp/a --dry-run` (all `add`, nothing written), then without `--dry-run` (files present, hook executable, `.unslop.json` written), then again (it stops and points to `unslop update`). For existing files, create one first and check that `<file>.unslop-new` appears and yours is untouched.
 - **Spec Kit:** `mkdir -p .tmp/c && git -C .tmp/c init && .tmp/unslop init .tmp/c`. Check that `.specify/memory/constitution.md` has the unslop constitution with today's date, and that `--no-speckit` leaves no `.specify/`.
 - **Release:** `just snapshot`, then unpack an archive from `dist/` and run `unslop version`.
 

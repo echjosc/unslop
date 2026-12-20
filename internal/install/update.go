@@ -26,6 +26,7 @@ type UpdateOptions struct {
 	Template     fs.FS                            // harness files, rooted at the template folder
 	Stack        func(name string) (fs.FS, error) // looks up the stack .unslop.json records
 	Constitution string                           // unslop constitution; TODO(RATIFICATION_DATE) is replaced
+	Legacy       fs.FS                            // what releases v0.1.0 to v0.3.0 installed (unslop.Legacy)
 	Out          io.Writer                        // progress output
 	Styles       Styles                           // optional colors for Out
 	Now          func() time.Time
@@ -33,7 +34,7 @@ type UpdateOptions struct {
 
 // UpdateResult counts what an update did, or would do in a dry run.
 type UpdateResult struct {
-	Changed, Merged, Kept, Same, Conflicts int
+	Changed, Merged, Migrated, Kept, Same, Conflicts int
 }
 
 // What update does with one file.
@@ -45,6 +46,7 @@ const (
 	updateReplace  updateAction = "replace"
 	updateMerge    updateAction = "merge"
 	updateKeep     updateAction = "keep"
+	updateMigrate  updateAction = "migrate"
 	updateRemove   updateAction = "remove"
 	updateConflict updateAction = "conflict"
 )
@@ -53,7 +55,7 @@ const (
 type updateStep struct {
 	rel       string
 	action    updateAction
-	content   []byte   // written for add, replace and merge; for a conflict, the .unslop-new file
+	content   []byte   // written for add, replace, merge and migrate; for a conflict, the .unslop-new file
 	note      string   // shown after the path
 	details   []string // shown under the path
 	forceable bool     // --force resolves this conflict by writing content (or removing the file)
@@ -66,7 +68,7 @@ type updateStep struct {
 
 // writes reports whether applying the step changes the file.
 func (s updateStep) writes() bool {
-	return s.action == updateAdd || s.action == updateReplace || s.action == updateMerge || s.action == updateRemove
+	return s.action == updateAdd || s.action == updateReplace || s.action == updateMerge || s.action == updateMigrate || s.action == updateRemove
 }
 
 // Update upgrades the harness in a repo unslop already installed. It
@@ -94,9 +96,6 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 	if err != nil {
 		return res, err
 	}
-	if old.Files == nil {
-		return res, fmt.Errorf("unslop %s installed this repo and recorded no file hashes in %s, so this release can't update it yet", old.Version, ManifestFile)
-	}
 	if newerRelease(old.Version, opts.Version) {
 		return res, fmt.Errorf("unslop %s installed this repo, which is newer than this unslop (%s); install %s or later to update", old.Version, opts.Version, old.Version)
 	}
@@ -107,7 +106,18 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 			return res, err
 		}
 	}
-	steps, err := planUpdate(opts, install, target, old)
+	var legacy *legacyTable
+	if old.Files == nil {
+		table, err := loadLegacy(opts.Legacy)
+		if err != nil {
+			return res, err
+		}
+		if old, err = legacyBase(table, target, old); err != nil {
+			return res, err
+		}
+		legacy = &table
+	}
+	steps, err := planUpdate(opts, install, target, old, legacy)
 	if err != nil {
 		return res, err
 	}
@@ -123,7 +133,7 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 		}
 	}
 
-	printUpdateHeading(opts, target, old)
+	printUpdateHeading(opts, target, old, legacy != nil)
 	for _, s := range steps {
 		if _, err := os.Stat(filepath.Join(target, filepath.FromSlash(s.rel)) + ".unslop-new"); err == nil {
 			opts.updateLine("warning", opts.Styles.Warn, s.rel+".unslop-new is left over from an earlier run: merge it or delete it")
@@ -137,6 +147,8 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 			res.Changed++
 		case updateMerge:
 			res.Merged++
+		case updateMigrate:
+			res.Migrated++
 		case updateSame:
 			res.Same++
 		case updateKeep:
@@ -171,7 +183,7 @@ func Update(opts UpdateOptions) (UpdateResult, error) {
 	for _, s := range steps {
 		dest := filepath.Join(target, filepath.FromSlash(s.rel))
 		switch s.action {
-		case updateAdd, updateReplace, updateMerge:
+		case updateAdd, updateReplace, updateMerge, updateMigrate:
 			if err := writeFile(dest, s.content, fileMode(s.rel)); err != nil {
 				return res, err
 			}
@@ -221,30 +233,40 @@ func newerRelease(a, b string) bool {
 }
 
 // planUpdate decides what happens to every file unslop ships or recorded.
-func planUpdate(opts UpdateOptions, install Options, target string, old manifest) ([]updateStep, error) {
+// legacy is set for a repo a legacy release installed, whose AGENTS.md and
+// Justfile need a one-time migration.
+func planUpdate(opts UpdateOptions, install Options, target string, old manifest, legacy *legacyTable) ([]updateStep, error) {
 	files, err := harnessFiles(install)
 	if err != nil {
 		return nil, err
 	}
+	newContents := map[string][]byte{}
+	for _, file := range files {
+		if newContents[file.rel], err = fs.ReadFile(file.source, file.rel); err != nil {
+			return nil, err
+		}
+		if file.rel == "mise.toml" {
+			newContents[file.rel], _ = pinUnslop(newContents[file.rel], opts.Version)
+		}
+	}
 	var steps []updateStep
-	shipped := map[string]bool{}
+	locals := map[string][]byte{}
 	for _, file := range files {
 		rel := file.rel
-		shipped[rel] = true
-		newContent, err := fs.ReadFile(file.source, rel)
-		if err != nil {
-			return nil, err
+		newContent := newContents[rel]
+		local, readErr := os.ReadFile(filepath.Join(target, filepath.FromSlash(rel)))
+		exists := readErr == nil
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return nil, readErr
 		}
-		if rel == "mise.toml" {
-			newContent, _ = pinUnslop(newContent, opts.Version)
-		}
-		local, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(rel)))
-		exists := err == nil
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
+		locals[rel] = local
 		var s updateStep
 		switch {
+		case rel == "AGENTS.md" && legacy != nil && exists && !bytes.Contains(local, []byte(agentsBlockStart)):
+			s, err = planLegacyAgents(*legacy, old.Stack, newContent, local)
+		case rel == "Justfile" && legacy != nil && exists && !bytes.Contains(local, []byte(justfileImport)) &&
+			normalizedHash(local) != normalizedHash(newContent):
+			s, err = planLegacyJustfile(*legacy, old.Stack, newContent, newContents[recipesPath], local)
 		case rel == "AGENTS.md":
 			s, err = planAgents(newContent, local, exists, old.Files[agentsBlockKey])
 		case rel == ".claude/settings.json":
@@ -264,6 +286,7 @@ func planUpdate(opts UpdateOptions, install Options, target string, old manifest
 		}
 		steps = append(steps, s)
 	}
+	warnAboutOverrides(steps, locals, newContents)
 	if old.SpecKit {
 		s, ok, err := planConstitution(opts, target, old.Files[constitutionPath])
 		if err != nil {
@@ -275,7 +298,7 @@ func planUpdate(opts UpdateOptions, install Options, target string, old manifest
 	}
 	var recorded []string
 	for rel := range old.Files {
-		if rel != agentsBlockKey && rel != constitutionPath && !shipped[rel] {
+		if _, shipped := newContents[rel]; rel != agentsBlockKey && rel != constitutionPath && !shipped {
 			recorded = append(recorded, rel)
 		}
 	}
@@ -290,6 +313,90 @@ func planUpdate(opts UpdateOptions, install Options, target string, old manifest
 		}
 	}
 	return steps, nil
+}
+
+const (
+	recipesPath    = ".unslop/recipes.just"
+	justfileImport = "import '.unslop/recipes.just'"
+)
+
+// warnAboutOverrides adds a warning to the Justfile's step for each recipe it
+// overrides whose unslop version this update replaces. The recipes.just on
+// disk is the old version whenever its step is a replace.
+func warnAboutOverrides(steps []updateStep, locals, newContents map[string][]byte) {
+	recipes := slices.IndexFunc(steps, func(s updateStep) bool { return s.rel == recipesPath })
+	justfile := slices.IndexFunc(steps, func(s updateStep) bool { return s.rel == "Justfile" })
+	if recipes == -1 || justfile == -1 || steps[recipes].action != updateReplace || locals["Justfile"] == nil {
+		return
+	}
+	warnings, err := overrideWarnings(locals["Justfile"], locals[recipesPath], newContents[recipesPath])
+	if err != nil {
+		warnings = []string{"warning: can't tell which of unslop's recipes it overrides: " + err.Error()}
+	}
+	steps[justfile].details = append(steps[justfile].details, warnings...)
+}
+
+// planLegacyAgents moves a legacy AGENTS.md to the marked layout, once. If
+// the project changed unslop's own lines, it's a conflict: the proposed file
+// goes to AGENTS.md.unslop-new, and --force writes it.
+func planLegacyAgents(legacy legacyTable, stack string, newContent, local []byte) (updateStep, error) {
+	versions, err := legacy.versions(stack, "AGENTS.md")
+	if err != nil {
+		return updateStep{}, err
+	}
+	newBlock, err := agentsBlock(newContent)
+	if err != nil {
+		return updateStep{}, fmt.Errorf("unslop's AGENTS.md: %w", err)
+	}
+	migrated, changed, err := migrateAgents(local, versions, newContent)
+	if err != nil {
+		return updateStep{}, fmt.Errorf("unslop's AGENTS.md: %w", err)
+	}
+	s := updateStep{rel: "AGENTS.md", key: agentsBlockKey, hash: normalizedHash(newBlock), content: migrated}
+	if len(changed) == 0 {
+		s.action, s.note = updateMigrate, "(one-time: your text moves outside the unslop block)"
+		return s, nil
+	}
+	s.action, s.forceable = updateConflict, true
+	s.details = []string{"you changed or removed these lines of unslop's, which now live between the unslop markers:"}
+	for _, line := range changed {
+		s.details = append(s.details, "  "+line)
+	}
+	s.details = append(s.details,
+		"the rest is migrated in AGENTS.md.unslop-new: compare: git diff --no-index AGENTS.md{,.unslop-new}",
+		"then either add your change as a rule of your own below the block there, replace AGENTS.md with it and rerun, or rerun with --force to use it as is")
+	return s, nil
+}
+
+// planLegacyJustfile moves a legacy Justfile to the importing one, once,
+// keeping the project's own recipes and variables as overrides. A Justfile it
+// can't read is a conflict --force can't resolve, since the Justfile is the
+// project's.
+func planLegacyJustfile(legacy legacyTable, stack string, newContent, newRecipes, local []byte) (updateStep, error) {
+	versions, err := legacy.versions(stack, "Justfile")
+	if err != nil {
+		return updateStep{}, err
+	}
+	s := updateStep{rel: "Justfile", key: "Justfile", hash: normalizedHash(newContent)}
+	migrated, kept, err := migrateJustfile(local, versions, newContent, newRecipes)
+	if err != nil {
+		s.action, s.content = updateConflict, newContent
+		s.details = []string{
+			"can't read it: " + err.Error(),
+			"Justfile.unslop-new is the new Justfile: add your own recipes below its import, replace Justfile with it, then rerun; --force can't fix this",
+		}
+		return s, nil
+	}
+	s.action, s.content = updateMigrate, migrated
+	if len(kept) == 0 {
+		s.note = "(one-time: every recipe now comes from .unslop/recipes.just; no overrides kept)"
+		return s, nil
+	}
+	s.note = "(one-time: unslop's recipes now come from .unslop/recipes.just)"
+	for _, item := range kept {
+		s.details = append(s.details, "keeps your "+item)
+	}
+	return s, nil
 }
 
 // planHashed applies the decision table in docs/update.md to an owned or
@@ -470,7 +577,7 @@ func planConstitution(opts UpdateOptions, target, base string) (s updateStep, ok
 	rendered := strings.Replace(opts.Constitution, "TODO(RATIFICATION_DATE)", ratified, 1)
 	rendered = strings.ReplaceAll(rendered, "TODO(RATIFICATION_DATE)", today)
 	s.content, s.hash = []byte(rendered), normalizedHash([]byte(rendered))
-	if normalizedHash(local) == base {
+	if normalizedHash(local) == base || bytes.Contains(local, []byte("[PROJECT_NAME]")) { // or Spec Kit's blank one
 		s.action = updateReplace
 		return s, true, nil
 	}
@@ -552,8 +659,10 @@ func updateGroup(action updateAction) int {
 		return 1
 	case updateKeep:
 		return 2
-	case updateConflict:
+	case updateMigrate:
 		return 3
+	case updateConflict:
+		return 4
 	}
 	return 0
 }
@@ -562,7 +671,7 @@ func (opts UpdateOptions) updateLine(label string, style Style, msg string) {
 	fmt.Fprintf(opts.Out, "  %s %s\n", style.render(fmt.Sprintf("%-8s", label)), msg)
 }
 
-func printUpdateHeading(opts UpdateOptions, target string, old manifest) {
+func printUpdateHeading(opts UpdateOptions, target string, old manifest, legacy bool) {
 	if opts.DryRun {
 		fmt.Fprintf(opts.Out, "%s %s\n", opts.Styles.Heading.render("unslop: update dry run for"), target+" (nothing will be written)")
 	} else {
@@ -579,6 +688,9 @@ func printUpdateHeading(opts UpdateOptions, target string, old manifest) {
 		details = append(details, "Spec Kit")
 	}
 	fmt.Fprintf(opts.Out, "        %s\n\n", strings.Join(details, ", "))
+	if legacy {
+		opts.updateLine("legacy", opts.Styles.Step, displayVersion(old.Version)+" recorded no file hashes, so files are compared with what v0.1.0 to v0.3.0 installed, and AGENTS.md and the Justfile move to the new layout once")
+	}
 	if !releaseVersion.MatchString(opts.Version) {
 		opts.updateLine("unslop", opts.Styles.Warn, opts.Version+" is a development build: .unslop.json records it, and mise.toml's unslop pin is left as it is")
 	}
@@ -589,7 +701,7 @@ func printUpdateStep(opts UpdateOptions, s updateStep) {
 	switch s.action {
 	case updateSame:
 		style = opts.Styles.Same
-	case updateMerge:
+	case updateMerge, updateMigrate:
 		style = opts.Styles.Merge
 	case updateKeep:
 		style = opts.Styles.Step
@@ -617,11 +729,20 @@ func printUpdateSummary(opts UpdateOptions, res UpdateResult, old manifest, step
 		return
 	}
 	if opts.DryRun {
-		fmt.Fprintf(opts.Out, "\n%s %d to replace, add or remove, %d to merge, %d yours, 0 conflicts\n", heading, res.Changed, res.Merged, res.Kept)
-		fmt.Fprintln(opts.Out, "  Review the changes above, then run: unslop update")
+		fmt.Fprintf(opts.Out, "\n%s %d to replace, add or remove, %d to merge, %s%d yours, 0 conflicts\n", heading, res.Changed, res.Merged, migrations(res, "%s, "), res.Kept)
+		if res.Migrated == 0 {
+			fmt.Fprintln(opts.Out, "  Review the changes above, then run: unslop update")
+			return
+		}
+		fmt.Fprintln(opts.Out, "  Review the changes above and the migrated files below, then run: unslop update")
+		for _, s := range steps {
+			if s.action == updateMigrate {
+				fmt.Fprintf(opts.Out, "\n%s %s would become:\n%s\n", heading, s.rel, indent(string(s.content)))
+			}
+		}
 		return
 	}
-	fmt.Fprintf(opts.Out, "\n%s %d replaced, added or removed, %d merged, %d yours\n", heading, res.Changed, res.Merged, res.Kept)
+	fmt.Fprintf(opts.Out, "\n%s %d replaced, added or removed, %d merged, %s%d yours\n", heading, res.Changed, res.Merged, migrations(res, "%s, "), res.Kept)
 	if res.Changed+res.Merged == 0 && old.Version == opts.Version {
 		fmt.Fprintln(opts.Out, "  Already up to date.")
 		return
@@ -633,6 +754,15 @@ func printUpdateSummary(opts UpdateOptions, res UpdateResult, old manifest, step
 		}
 	}
 	fmt.Fprintf(opts.Out, "  Next: %s, then commit, for example: owner: unslop update %s -> %s\n", run, displayVersion(old.Version), displayVersion(opts.Version))
+}
+
+// migrations formats how many one-time migrations there are with format, or
+// returns "" when there are none.
+func migrations(res UpdateResult, format string) string {
+	if res.Migrated == 0 {
+		return ""
+	}
+	return fmt.Sprintf(format, fmt.Sprintf("%d one-time %s", res.Migrated, plural(res.Migrated, "migration", "migrations")))
 }
 
 func displayVersion(version string) string {

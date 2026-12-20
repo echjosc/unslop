@@ -1,0 +1,10 @@
+# Tools every unslop repo needs, plus Node and pnpm for TanStack Start on Cloudflare Workers.
+# Pin exact versions once the project settles: `mise use just@<version>` and so on.
+[tools]
+just = "latest"
+jq = "latest"   # used by .claude/hooks/check-on-stop.sh
+uv = "latest"   # installs Python-based tools like Spec Kit
+"pipx:specify-cli" = "latest"   # Spec Kit, for planning features (remove if you used --no-speckit)
+"github:echjosc/unslop" = "UNSLOP_VERSION"   # drives the browser for browser.sh; unslop init writes the version it ran as
+node = "lts"
+pnpm = "latest"

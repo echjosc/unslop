@@ -83,6 +83,7 @@ func updateOpts(dir string, template fs.FS) (UpdateOptions, *bytes.Buffer) {
 		Template:     template,
 		Stack:        unslop.Stack,
 		Constitution: unslop.Constitution,
+		Legacy:       unslop.Legacy(),
 		Out:          &out,
 		Now:          func() time.Time { return time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC) },
 	}, &out
@@ -505,16 +506,12 @@ func TestUpdateRefusesToDowngrade(t *testing.T) {
 	}
 }
 
-func TestUpdateRefusesLegacyAndMissingInstalls(t *testing.T) {
+func TestUpdateRefusesMissingInstalls(t *testing.T) {
 	dir := t.TempDir()
 	opts, _ := updateOpts(dir, unslop.Template())
 	opts.DryRun = true
 	if _, err := Update(opts); err == nil || !strings.Contains(err.Error(), "unslop init") {
 		t.Errorf("no .unslop.json: want a pointer to init, got %v", err)
-	}
-	writeRepoFile(t, dir, ManifestFile, `{"version": "v0.2.0", "speckit": true}`)
-	if _, err := Update(opts); err == nil || !strings.Contains(err.Error(), "recorded no file hashes") {
-		t.Errorf("legacy install: want a refusal, got %v", err)
 	}
 }
 
@@ -533,5 +530,18 @@ func TestNewerRelease(t *testing.T) {
 		if got := newerRelease(c.a, c.b); got != c.want {
 			t.Errorf("newerRelease(%s, %s) = %v, want %v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+// A missing owned file is added back. planUpdate once kept the "file not
+// found" error from reading it and failed the whole update instead.
+func TestUpdateAddsAMissingOwnedFile(t *testing.T) {
+	dir := installOld(t, unslop.Template(), nil)
+	git(t, dir, "rm", "-q", hookPath)
+	commitAll(t, dir)
+	opts, out := updateOpts(dir, unslop.Template())
+	mustUpdate(t, opts)
+	if got := actionLine(out.String(), hookPath); got != "add" || read(t, filepath.Join(dir, hookPath)) != templateFile(t, hookPath) {
+		t.Errorf("hook action = %q, want add\n%s", got, out)
 	}
 }

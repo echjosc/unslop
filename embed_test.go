@@ -1,7 +1,10 @@
 package unslop
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -93,6 +96,37 @@ func TestEveryStackHasFirstRunNotes(t *testing.T) {
 		}
 		if !strings.Contains(string(notes), "\n## First run on a fresh scaffold\n") {
 			t.Errorf("stacks/%s.md needs a '## First run on a fresh scaffold' section", name)
+		}
+	}
+}
+
+// The legacy table is frozen: every row must name a file whose content still
+// hashes to the blob it was generated from, for each of the five releases.
+func TestLegacyTableIsComplete(t *testing.T) {
+	index, err := fs.ReadFile(Legacy(), "index.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releases := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSuffix(string(index), "\n"), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 {
+			t.Fatalf("index.tsv line %q: want 4 tab-separated fields", line)
+		}
+		releases[fields[0]] = true
+		data, err := fs.ReadFile(Legacy(), "files/"+fields[3])
+		if err != nil {
+			t.Errorf("%s: %v", line, err)
+			continue
+		}
+		sum := sha1.Sum(append([]byte(fmt.Sprintf("blob %d\x00", len(data))), data...))
+		if hex.EncodeToString(sum[:]) != fields[3] {
+			t.Errorf("files/%s doesn't hash to its name", fields[3])
+		}
+	}
+	for _, release := range []string{"v0.1.0", "v0.1.1", "v0.1.2", "v0.2.0", "v0.3.0"} {
+		if !releases[release] {
+			t.Errorf("index.tsv has no rows for %s", release)
 		}
 	}
 }

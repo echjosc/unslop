@@ -65,7 +65,8 @@ func newInit(stdout io.Writer) *cobra.Command {
 		Long: "Writes the harness into dir (default: the current directory), runs\n" +
 			"'mise install' when it created mise.toml, and sets up Spec Kit.\n\n" +
 			"It never overwrites: if a file exists and differs, the new version is\n" +
-			"written next to it as <file>.unslop-new for you to merge.",
+			"written next to it as <file>.unslop-new for you to merge. In a repo unslop\n" +
+			"already installed (it has .unslop.json), it stops: run unslop update instead.",
 		Example: "  unslop init --dry-run\n  unslop init\n  unslop init ../my-repo --no-speckit\n" +
 			"  unslop init --lite\n  unslop init --stack tanstack-start-cloudflare",
 		Args: cobra.MaximumNArgs(1),
@@ -117,7 +118,10 @@ func newUpdate(stdout io.Writer) *cobra.Command {
 			"Spec Kit settings in .unslop.json.\n\n" +
 			"If you edited one of unslop's own files, update changes nothing: it writes the new\n" +
 			"version next to it as <file>.unslop-new and exits 1. It also refuses when a file\n" +
-			"it would write has uncommitted changes, so git diff shows exactly what it did.",
+			"it would write has uncommitted changes, so git diff shows exactly what it did.\n\n" +
+			"A repo installed by unslop v0.3.0 or earlier is migrated once: AGENTS.md gets\n" +
+			"the unslop markers with your text outside them, and the Justfile imports\n" +
+			".unslop/recipes.just, keeping only your own recipes. --dry-run shows both files.",
 		Example: "  unslop update --dry-run\n  unslop update\n  unslop update --force",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -133,6 +137,7 @@ func newUpdate(stdout io.Writer) *cobra.Command {
 				Template:     unslop.Template(),
 				Stack:        unslop.Stack,
 				Constitution: unslop.Constitution,
+				Legacy:       unslop.Legacy(),
 				Out:          stdout,
 				Styles:       styles(),
 			})

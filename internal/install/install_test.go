@@ -104,6 +104,15 @@ exit 0
 	return path, log
 }
 
+// forgetInstall removes .unslop.json, so a second init sees a repo whose
+// files already match instead of an installed one, which init refuses.
+func forgetInstall(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(dir, ManifestFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -162,10 +171,34 @@ func TestManifestRecordsVersion(t *testing.T) {
 	}
 }
 
-func TestRerunIsIdempotent(t *testing.T) {
+func TestInitStopsOnAnInstalledRepo(t *testing.T) {
+	dir := t.TempDir()
+	opts, out := testOpts(t, dir)
+	mustRun(t, opts)
+	hook := filepath.Join(dir, ".claude/hooks/check-on-stop.sh")
+	if err := os.WriteFile(hook, []byte("edited\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dryRun := range []bool{true, false} {
+		opts.DryRun = dryRun
+		out.Reset()
+		if _, err := Run(opts); err == nil || !strings.Contains(err.Error(), "run unslop update") {
+			t.Errorf("dry run %v: want a pointer to unslop update, got %v", dryRun, err)
+		}
+		if out.Len() != 0 {
+			t.Errorf("dry run %v: init should stop before printing anything, got:\n%s", dryRun, out)
+		}
+	}
+	if n := countFiles(t, dir, func(p string) bool { return strings.HasSuffix(p, ".unslop-new") }); n != 0 {
+		t.Errorf("init on an installed repo wrote %d .unslop-new files", n)
+	}
+}
+
+func TestInitAdoptsIdenticalFiles(t *testing.T) {
 	dir := t.TempDir()
 	opts, _ := testOpts(t, dir)
 	mustRun(t, opts)
+	forgetInstall(t, dir)
 	res := mustRun(t, opts)
 	if res.Added != 0 || res.Merge != 0 || res.Same != templateFileCount(t) {
 		t.Errorf("rerun = %+v, want everything same", res)
@@ -183,6 +216,7 @@ func TestRerunRestoresHookExecutable(t *testing.T) {
 	if err := os.Chmod(hook, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	forgetInstall(t, dir)
 	mustRun(t, opts)
 	if info, _ := os.Stat(hook); info.Mode()&0o111 == 0 {
 		t.Error("rerun should make the hook executable again")
@@ -533,10 +567,11 @@ func TestStackExistingVitestConfigIsNeverOverwritten(t *testing.T) {
 	}
 }
 
-func TestStackRerunIsIdempotent(t *testing.T) {
+func TestStackInitAdoptsIdenticalFiles(t *testing.T) {
 	dir := t.TempDir()
 	opts, _ := stackOpts(t, dir)
 	mustRun(t, opts)
+	forgetInstall(t, dir)
 	res := mustRun(t, opts)
 	if res.Added != 0 || res.Merge != 0 {
 		t.Errorf("rerun = %+v, want everything same", res)
@@ -613,6 +648,7 @@ func TestToolsRerunWithUnchangedMiseToml(t *testing.T) {
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
+	forgetInstall(t, dir)
 	out.Reset()
 	mustRun(t, opts)
 	if _, err := os.Stat(log); err == nil {
@@ -669,7 +705,7 @@ func TestSpecKitMissingIsNotFatal(t *testing.T) {
 	if !res.SpecKitSkipped {
 		t.Error("expected SpecKitSkipped")
 	}
-	for _, want := range []string{"speckit SKIPPED", "run 'unslop init' again"} {
+	for _, want := range []string{"speckit SKIPPED", "specify init --here --integration claude", "run 'unslop update' to install the unslop constitution"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output missing %q", want)
 		}
@@ -704,6 +740,7 @@ func TestSpecKitRerunKeepsConstitution(t *testing.T) {
 
 	// A later day: the date line differs, which must not count as a change.
 	opts.Now = func() time.Time { return time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC) }
+	forgetInstall(t, dir)
 	out.Reset()
 	mustRun(t, opts)
 	if !strings.Contains(out.String(), "constitution already up to date") {

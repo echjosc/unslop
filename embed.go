@@ -21,9 +21,23 @@ var stacksFS embed.FS
 //go:embed install-assets/constitution.md
 var Constitution string
 
+//go:embed install-assets/legacy
+var legacyFS embed.FS
+
 // Template returns the harness files, rooted at the template folder.
 func Template() fs.FS {
 	sub, err := fs.Sub(templateFS, "template")
+	if err != nil {
+		panic(err) // only possible if the embed directive above is wrong
+	}
+	return sub
+}
+
+// Legacy returns what releases v0.1.0 to v0.3.0 installed, which
+// `unslop update` needs to migrate their repos: index.tsv, and files/ named by
+// git blob hash. scripts/gen-legacy.sh generated it from the release tags.
+func Legacy() fs.FS {
+	sub, err := fs.Sub(legacyFS, "install-assets/legacy")
 	if err != nil {
 		panic(err) // only possible if the embed directive above is wrong
 	}

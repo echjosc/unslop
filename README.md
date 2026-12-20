@@ -47,7 +47,7 @@ unslop version
 unslop --help
 ```
 
-`unslop init` never overwrites. If a file already exists and differs, it writes `<file>.unslop-new` next to it for you to merge. It runs `mise install` only when it created `mise.toml` itself; if your repo already had one, merge it and run `just setup`. It records the installed version in `.unslop.json`.
+`unslop init` never overwrites. If a file already exists and differs, it writes `<file>.unslop-new` next to it for you to merge. It runs `mise install` only when it created `mise.toml` itself; if your repo already had one, merge it and run `just setup`. It records the installed version in `.unslop.json`. In a repo that already has `.unslop.json`, it stops and points you to `unslop update`.
 
 `--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, `.unslop/recipes.just`, the Stop hook, `devserver.sh`, `scratch.sh`, `browser.sh` and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `.unslop/recipes.just` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
 
@@ -58,7 +58,7 @@ Then:
 3. `just setup && just check`
 4. Break something on purpose and make sure `just check-fast` catches it.
 
-`unslop update` upgrades the harness in a repo `unslop init` set up, keeping the stack, lite and Spec Kit settings recorded in `.unslop.json`. Repos installed by v0.3.0 or earlier aren't supported yet: their `.unslop.json` has no file hashes. It replaces unslop's own files, merges unslop's entries into `.claude/settings.json` and `mise.toml` (and sets the unslop pin to the running version), rewrites only the block between the `unslop:start` and `unslop:end` markers in `AGENTS.md`, and replaces files like `ROADMAP.md` or the CI workflow only while you haven't edited them. If you edited one of unslop's own files, it changes nothing, writes the new version to `<file>.unslop-new` and exits 1; `--force` replaces your edits instead. It refuses to run when a file it would write has uncommitted changes, so `git diff` afterwards is exactly the update. The full design is in [docs/update.md](docs/update.md).
+`unslop update` upgrades the harness in a repo `unslop init` set up, keeping the stack, lite and Spec Kit settings recorded in `.unslop.json`. It replaces unslop's own files, merges unslop's entries into `.claude/settings.json` and `mise.toml` (and sets the unslop pin to the running version), rewrites only the block between the `unslop:start` and `unslop:end` markers in `AGENTS.md`, and replaces files like `ROADMAP.md` or the CI workflow only while you haven't edited them. If you edited one of unslop's own files, it changes nothing, writes the new version to `<file>.unslop-new` and exits 1; `--force` replaces your edits instead. It refuses to run when a file it would write has uncommitted changes, so `git diff` afterwards is exactly the update. A repo installed by v0.3.0 or earlier, whose `.unslop.json` has no file hashes, is migrated once: files are compared with what those releases installed, `AGENTS.md` gets the markers with your text moved outside them, and the `Justfile` becomes the importing one, keeping only recipes and variables that differ from unslop's. `--dry-run` prints both migrated files. The full design is in [docs/update.md](docs/update.md).
 
 ## What gets installed
 
@@ -83,7 +83,7 @@ docs/FEATURE-MAP.md               how to reach and verify each feature
 .github/workflows/check.yml       CI runs `just check`
 ```
 
-Spec Kit is set up by default: it adds `.specify/` and its `/speckit-*` skills, and unslop sets the constitution to point at your `AGENTS.md`, so there's one set of rules, not two. If Spec Kit can't be found, `init` skips that step and tells you; run `just setup` (mise installs it) and run `unslop init` again.
+Spec Kit is set up by default: it adds `.specify/` and its `/speckit-*` skills, and unslop sets the constitution to point at your `AGENTS.md`, so there's one set of rules, not two. If Spec Kit can't be found, `init` skips that step and tells you; run `just setup` (mise installs it), then `specify init --here --integration claude`, commit, and run `unslop update` to install the constitution.
 
 ## The loop
 
