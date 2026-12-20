@@ -168,6 +168,10 @@ func TestBrowseRunExitCodes(t *testing.T) {
 		{"no url", []string{"browse", "run", scenario}, browse.ExitUsage},
 		{"remote url", []string{"browse", "run", "--url", "https://example.com", scenario}, browse.ExitUsage},
 		{"no chrome", []string{"browse", "run", "--url", "http://localhost:5173", scenario}, browse.ExitMissing},
+		{"show without id", []string{"browse", "show"}, browse.ExitUsage},
+		{"show bad id", []string{"browse", "show", "../x"}, browse.ExitUsage},
+		{"rerun unknown flag", []string{"browse", "rerun", "--nope", "20261219-213356-a1b2c3"}, browse.ExitUsage},
+		{"rerun bad id", []string{"browse", "rerun", "--url", "http://localhost:5173", "x"}, browse.ExitUsage},
 	}
 	t.Setenv("UNSLOP_CHROME", filepath.Join(t.TempDir(), "no-chrome"))
 	for _, c := range cases {

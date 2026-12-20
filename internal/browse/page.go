@@ -15,17 +15,20 @@ const (
 	defaultStepTimeout = 10 * time.Second
 	navigateTimeout    = 30 * time.Second
 	captureTimeout     = 15 * time.Second
+	quietWindow        = 500 * time.Millisecond
+	quietLimit         = 10 * time.Second
 )
 
-// page runs steps in one tab, in a browser context of its own, so cookies and
-// storage don't carry over from another viewport.
+// page runs steps in one tab of a Chrome that runs only this viewport.
 type page struct {
-	ctx    context.Context
-	origin string
-	vp     Viewport
-	dir    string
-	res    *ViewportResult
-	checks map[string]int // check+path -> index in res.Checks
+	ctx      context.Context
+	origin   string
+	vp       Viewport
+	dir      string
+	res      *ViewportResult
+	checks   map[string]int // check+path -> index in res.Checks
+	traffic  *traffic
+	readyDoc float64 // performance.timeOrigin of the document waitUntilReady last waited for
 }
 
 func runViewport(browserCtx context.Context, origin string, vp Viewport, sc Scenario, dir string) ViewportResult {
@@ -50,7 +53,7 @@ func runViewport(browserCtx context.Context, origin string, vp Viewport, sc Scen
 		return res
 	}
 
-	p := &page{ctx: ctx, origin: origin, vp: vp, dir: dir, res: &res, checks: map[string]int{}}
+	p := &page{ctx: ctx, origin: origin, vp: vp, dir: dir, res: &res, checks: map[string]int{}, traffic: traffic}
 	for i, step := range sc.Steps {
 		start := time.Now()
 		r := StepResult{N: i + 1, Step: step.String()}
@@ -90,9 +93,15 @@ func (p *page) run(step Step, r *StepResult) error {
 			return err
 		}
 		r.Status = resp.Status
+		if err := p.waitUntilReady(r); err != nil {
+			return err
+		}
 		p.checkPhone()
 		return nil
 	case step.Fill != nil:
+		if err := p.waitUntilReady(r); err != nil {
+			return err
+		}
 		if _, err := p.find(step.Fill.Element, "fill"); err != nil {
 			return err
 		}
@@ -101,6 +110,9 @@ func (p *page) run(step Step, r *StepResult) error {
 		_, err := chromedp.Call(ctx, input.InsertText, input.InsertTextParams{Text: *step.Fill.Value})
 		return err
 	case step.Click != nil:
+		if err := p.waitUntilReady(r); err != nil {
+			return err
+		}
 		return p.click(*step.Click)
 	case step.WaitFor != nil:
 		if err := p.waitFor(*step.WaitFor); err != nil {
@@ -118,6 +130,43 @@ func (p *page) run(step Step, r *StepResult) error {
 	}
 }
 
+// waitUntilReady waits, once for each document the tab loads, until the
+// page's own code has had its chance to run: no request in flight for
+// quietWindow, then an idle main thread. A server-rendered page only works
+// once its JavaScript takes over (hydrates); until then a click can submit a
+// form natively and a filled value can be reset. It knows no framework: code
+// that arrives late is a request, and code that runs is main-thread work.
+// A page that never goes quiet, like one that keeps a long poll open, gets a
+// note on the step after quietLimit, and the step runs anyway.
+func (p *page) waitUntilReady(r *StepResult) error {
+	doc, err := p.document()
+	if err != nil || doc == p.readyDoc {
+		return err
+	}
+	if open, ok := p.traffic.waitQuiet(p.ctx, quietWindow, quietLimit); !ok {
+		r.Note = fmt.Sprintf("the network didn't go quiet within %s (%d requests in flight), so the step ran without waiting longer", quietLimit, open)
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, captureTimeout)
+	defer cancel()
+	if _, err := chromedp.Run(ctx, chromedp.Evaluate[bool](idleScript, chromedp.EvalAwaitPromise)); err != nil {
+		return fmt.Errorf("waiting for the page to be idle: %w", err)
+	}
+	p.readyDoc, err = p.document()
+	return err
+}
+
+// document identifies the tab's current document: performance.timeOrigin
+// is when it started loading, and changes only when another document loads.
+func (p *page) document() (float64, error) {
+	var doc float64
+	err := poll(p.ctx, defaultStepTimeout, func(ctx context.Context) error {
+		var err error
+		doc, err = chromedp.Run(ctx, chromedp.Evaluate[float64]("performance.timeOrigin"))
+		return err
+	})
+	return doc, err
+}
+
 func timeout(ms int) time.Duration {
 	if ms == 0 {
 		return defaultStepTimeout
@@ -125,20 +174,27 @@ func timeout(ms int) time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
-// found is what findScript returns: ok, or why not yet (wait), or why never (error).
+// found is what findScript returns: ok, or why not yet (wait), or why never
+// (error), and where the element is.
 type found struct {
-	OK    bool    `json:"ok"`
-	Wait  string  `json:"wait"`
-	Error string  `json:"error"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
+	OK     bool    `json:"ok"`
+	Wait   string  `json:"wait"`
+	Error  string  `json:"error"`
+	Name   string  `json:"name"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
 }
 
 // find waits for the element and prepares it for the action: for "fill" it
 // focuses the field and selects its content; for "click" it scrolls the
-// element into view and returns its center, once nothing covers it.
+// element into view and returns its center, once nothing covers it. Either
+// way the element must be enabled, and in the same place on two polls in a
+// row, so a step doesn't act on something still moving or about to be
+// re-rendered.
 func (p *page) find(el Element, action string) (found, error) {
-	var f found
+	var f, last found
 	err := poll(p.ctx, timeout(el.TimeoutMS), func(ctx context.Context) error {
 		var err error
 		f, err = chromedp.Run(ctx, chromedp.Evaluate[found](call(findScript, el, action)))
@@ -148,7 +204,11 @@ func (p *page) find(el Element, action string) (found, error) {
 		case f.Error != "":
 			return &finalError{fmt.Errorf("%s", f.Error)}
 		case !f.OK:
+			last = found{}
 			return fmt.Errorf("%s", f.Wait)
+		case f != last:
+			last = f
+			return fmt.Errorf("%s is still moving", f.Name)
 		}
 		return nil
 	})
@@ -401,10 +461,11 @@ const findScript = `function (loc, action) {
   if (!el) {
     return { wait: candidates.length ? candidates.length + " match, but none is visible" : "nothing matches" };
   }
-  if (el.disabled) return { wait: describe(el) + " is disabled" };
+  if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return { wait: describe(el) + " is disabled" };
   el.scrollIntoView({ block: "center", inline: "center" });
   if (action === "fill") {
     if (el.tagName === "SELECT") return { error: describe(el) + " is a <select>; fill types into text fields" };
+    if (el.readOnly) return { wait: describe(el) + " is read-only" };
     el.focus();
     if (typeof el.select === "function") {
       el.select();
@@ -415,17 +476,20 @@ const findScript = `function (loc, action) {
       getSelection().addRange(range);
     }
     if (document.activeElement !== el) return { wait: describe(el) + " can't take focus" };
-    return { ok: true };
   }
   const r = el.getBoundingClientRect();
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
-  const hit = document.elementFromPoint(x, y);
-  if (hit !== el && !el.contains(hit)) {
-    return { wait: describe(el) + " is covered by " + (hit ? describe(hit) : "nothing") };
+  if (action === "click") {
+    const hit = document.elementFromPoint(x, y);
+    if (hit !== el && !el.contains(hit)) {
+      return { wait: describe(el) + " is covered by " + (hit ? describe(hit) : "nothing") };
+    }
   }
-  return { ok: true, x, y };
+  return { ok: true, name: describe(el), x, y, width: r.width, height: r.height };
 }`
+
+const idleScript = `new Promise((resolve) => requestIdleCallback(() => resolve(true), { timeout: 2000 }))`
 
 const showsTextScript = `function (text) {
   return document.body !== null && document.body.innerText.includes(text);

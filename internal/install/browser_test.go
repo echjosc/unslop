@@ -40,11 +40,13 @@ func TestBrowserShFailsClearlyWithoutUnslop(t *testing.T) {
 	}
 }
 
-func TestBrowserShFailsClearlyWithAnUnslopThatHasNoBrowse(t *testing.T) {
+// An unslop from before show and rerun has browse but not browse show.
+func TestBrowserShFailsClearlyWithAnUnslopThatHasNoBrowseShow(t *testing.T) {
 	out, code, _ := runBrowserSh(t, `[ "$1" = version ] && echo "unslop 0.2.0" && exit 0
+[ "$1 $2" = "browse --help" ] && exit 0
 exit 1
-`, "run", "--url", "http://localhost:5173", "s.json")
-	if code != 3 || !strings.Contains(out, "unslop 0.2.0 has no 'browse' command") {
+`, "show", "20261219-213356-a1b2c3")
+	if code != 3 || !strings.Contains(out, "unslop 0.2.0 has no 'browse show' command") {
 		t.Errorf("exit %d, output:\n%s", code, out)
 	}
 }
@@ -53,7 +55,7 @@ exit 1
 // hand every argument to unslop as data and never run one as a command.
 func TestBrowserShPassesArgumentsAsDataAndKeepsTheExitCode(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "args")
-	out, code, dir := runBrowserSh(t, `[ "$1 $2" = "browse --help" ] && exit 0
+	out, code, dir := runBrowserSh(t, `[ "$1 $2 $3" = "browse show --help" ] && exit 0
 printf '%s\n' "$@" > "`+log+`"
 exit 1
 `, "run", "--url", "http://localhost:5173", "$(touch pwned)", "; touch pwned2")
@@ -73,7 +75,7 @@ exit 1
 
 func TestBrowserShUsage(t *testing.T) {
 	out, code, _ := runBrowserSh(t, "", "--help")
-	if code != 0 || !strings.Contains(out, "browser.sh run --url URL SCENARIO.json") {
+	if code != 0 || !strings.Contains(out, "browser.sh run --url URL SCENARIO.json") || !strings.Contains(out, "browser.sh show RUN-ID") || !strings.Contains(out, "browser.sh rerun --url URL RUN-ID") {
 		t.Errorf("--help: exit %d, output:\n%s", code, out)
 	}
 	if _, code, _ := runBrowserSh(t, ""); code != 2 {

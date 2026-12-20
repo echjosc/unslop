@@ -117,8 +117,10 @@ func newBrowse(stdout io.Writer) *cobra.Command {
 	run := &cobra.Command{
 		Use:   "run --url URL SCENARIO.json",
 		Short: "Run a scenario at each viewport and save the evidence",
-		Long: "Opens each viewport in a fresh browser context, runs the steps, and saves\n" +
+		Long: "Opens each viewport in a Chrome of its own, runs the steps, and saves\n" +
 			"run.json, page.txt and screenshots in <git common dir>/unslop-evidence/<run-id>/.\n" +
+			"After each page load, steps wait until the network is quiet and the page idle,\n" +
+			"so a server-rendered page's JavaScript has taken over before a fill or click.\n" +
 			"At phone width it fails a page with no viewport meta tag or with sideways scroll.\n\n" +
 			"Chrome comes from UNSLOP_CHROME or the usual install locations; it's never downloaded.\n\n" +
 			"Exit codes: 0 passed, 1 a step or check failed, 2 bad arguments or scenario,\n" +
@@ -147,11 +149,65 @@ func newBrowse(stdout io.Writer) *cobra.Command {
 		},
 	}
 	run.Flags().StringVar(&serverURL, "url", "", "the dev server's URL, as devserver.sh start prints it (localhost only)")
-	run.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return &browse.ExitError{Code: browse.ExitUsage, Err: err}
-	})
-	browseCmd.AddCommand(run)
+
+	show := &cobra.Command{
+		Use:   "show RUN-ID",
+		Short: "Print a stored run's summary, steps, checks and hashes",
+		Long: "Prints what run printed for a stored run, from its run.json, and hashes the\n" +
+			"evidence files again: a file that no longer matches its hash is CHANGED.\n\n" +
+			"Exit codes: 0 the run passed and its files match, 1 the run failed or a file\n" +
+			"changed, 2 bad arguments or no such run, 3 not in a git repository.",
+		Example: "  unslop browse show 20261219-213356-a1b2c3",
+		Args:    exactlyOneRunID,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			return browse.Show(dir, args[0], stdout)
+		},
+	}
+
+	var rerunURL string
+	rerun := &cobra.Command{
+		Use:   "rerun --url URL RUN-ID",
+		Short: "Run a stored run's scenario again, as a new run",
+		Long: "Reads the scenario from a stored run's run.json and runs it against URL, as\n" +
+			"run does. The new run's run.json records rerun_of.\n\n" +
+			"Exit codes: as for run; 2 also when there's no such run.",
+		Example: "  unslop browse rerun --url http://localhost:5173 20261219-213356-a1b2c3",
+		Args:    exactlyOneRunID,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			_, err = browse.Rerun(cmd.Context(), args[0], browse.Options{
+				Dir:     dir,
+				URL:     rerunURL,
+				Chrome:  os.Getenv("UNSLOP_CHROME"),
+				Version: currentVersion(),
+				Out:     stdout,
+			})
+			return err
+		},
+	}
+	rerun.Flags().StringVar(&rerunURL, "url", "", "the dev server's URL, as devserver.sh start prints it (localhost only)")
+
+	for _, sub := range []*cobra.Command{run, show, rerun} {
+		sub.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+			return &browse.ExitError{Code: browse.ExitUsage, Err: err}
+		})
+		browseCmd.AddCommand(sub)
+	}
 	return browseCmd
+}
+
+func exactlyOneRunID(_ *cobra.Command, args []string) error {
+	if len(args) != 1 {
+		return &browse.ExitError{Code: browse.ExitUsage, Err: fmt.Errorf("give one run id, as browse run printed it; got %d arguments", len(args))}
+	}
+	return nil
 }
 
 func newVersion(stdout io.Writer) *cobra.Command {

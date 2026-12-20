@@ -80,6 +80,33 @@ func fixtureApp() http.Handler {
 		time.Sleep(time.Second)
 		http.NotFound(w, nil)
 	})
+	// /hydrating is server-rendered HTML whose script arrives late, like a
+	// code-split chunk an SSR framework imports after the load event. Until it
+	// runs, the button submits the form natively (a GET to /hydrating?name=...);
+	// when it runs, it resets the field, as a framework rendering its own
+	// state over the server's HTML does.
+	mux.HandleFunc("GET /hydrating", page(head+`
+		<form id="f"><label for="name">Trip name</label> <input id="name" name="name"> <button type="submit">Create trip</button></form>
+		<p id="status"></p>
+		<script>
+			addEventListener("load", () => {
+				const script = document.createElement("script");
+				script.src = "/hydrate.js";
+				document.head.append(script);
+			});
+		</script></body></html>`))
+	mux.HandleFunc("GET /hydrate.js", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(time.Second)
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, `
+			const input = document.getElementById("name");
+			input.value = "";
+			document.getElementById("f").addEventListener("submit", async (event) => {
+				event.preventDefault();
+				await fetch("/api/trips", {method: "POST", body: input.value});
+				document.getElementById("status").textContent = "Created " + input.value;
+			});`)
+	})
 	return mux
 }
 
@@ -385,6 +412,101 @@ func TestRunRecordsAConsoleErrorThatArrivesAtTheEnd(t *testing.T) {
 		}
 		if joined := strings.Join(console, "\n"); !strings.Contains(joined, "404") || !strings.Contains(joined, "/late-missing") {
 			t.Errorf("%s: the late 404 isn't in the console entries:\n%s", name, joined)
+		}
+	}
+}
+
+// Each viewport runs in its own Chrome. When they shared one, the favicon
+// was fetched once, so only the first viewport logged its 404.
+func TestRunGivesEachViewportItsOwnChrome(t *testing.T) {
+	r := runScenario(t, `{"viewports": ["phone", 1280], "steps": [{"goto": "/"}]}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+	for _, name := range []string{"phone", "1280"} {
+		var console []string
+		for _, c := range r.viewport(t, name).Console {
+			console = append(console, c.Type+": "+c.Text+" "+c.URL)
+		}
+		if joined := strings.Join(console, "\n"); !strings.Contains(joined, "404") || !strings.Contains(joined, "/favicon.ico") {
+			t.Errorf("%s: no favicon 404 in the console entries:\n%s", name, joined)
+		}
+	}
+}
+
+// Steps used to run as soon as the server's HTML arrived, before the page's
+// script took over: the click submitted the form natively and the fill was
+// reset. The scenario acts at once after goto, as an agent would.
+func TestRunWaitsForALateHydratingPage(t *testing.T) {
+	r := runScenario(t, `{
+		"viewports": ["phone", 1280],
+		"steps": [
+			{"goto": "/hydrating"},
+			{"fill": {"label": "Trip name", "value": "Lisbon"}},
+			{"click": {"text": "Create trip"}},
+			{"wait_for": {"text": "Created Lisbon", "timeout_ms": 3000}}
+		],
+		"expect_requests": [
+			{"method": "POST", "path": "/api/trips", "count": 1},
+			{"method": "GET", "path": "/hydrating", "count": 1}
+		]
+	}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+}
+
+func TestShowAndRerunAStoredRun(t *testing.T) {
+	r := runScenario(t, `{"viewports": ["phone"], "steps": [{"goto": "/new"}, {"screenshot": "form"}]}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+	repo := filepath.Dir(filepath.Dir(filepath.Dir(r.dir))) // <repo>/.git/unslop-evidence/<id>
+	id := r.rec.ID
+
+	var shown bytes.Buffer
+	if err := Show(repo, id, &shown); err != nil {
+		t.Fatalf("show: %v\n%s", err, shown.String())
+	}
+	vp := r.viewport(t, "phone")
+	for _, want := range []string{
+		"browse: run " + id, "ok    1 goto /new", "ok    check viewport-meta on /new",
+		"phone/final.png sha256:" + vp.Files["final.png"], "phone/form.png sha256:" + vp.Files["form.png"],
+		"git: " + r.rec.Git.Head + ", clean", "browse: passed",
+	} {
+		if !strings.Contains(shown.String(), want) {
+			t.Errorf("show output lacks %q:\n%s", want, shown.String())
+		}
+	}
+
+	rerunDir, err := Rerun(context.Background(), id, Options{Dir: repo, URL: r.rec.URL, Chrome: requireChrome(t), Version: "test", Out: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	var again Record
+	data, err := os.ReadFile(filepath.Join(rerunDir, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.ID == id || again.RerunOf != id || !again.Passed || len(again.Viewports[0].Steps) != 2 {
+		t.Errorf("rerun record: id %s, rerun_of %s, passed %v, steps %+v", again.ID, again.RerunOf, again.Passed, again.Viewports[0].Steps)
+	}
+
+	writeFile(t, filepath.Join(r.dir, "phone", "form.png"), "not the screenshot")
+	shown.Reset()
+	if err := Show(repo, id, &shown); exitCode(err) != ExitFailed || !strings.Contains(shown.String(), "CHANGED  phone/form.png") {
+		t.Errorf("show after a file changed: exit %d, want %d\n%s", exitCode(err), ExitFailed, shown.String())
+	}
+}
+
+func TestShowRejectsBadRunIDs(t *testing.T) {
+	repo := gitRepo(t)
+	for _, id := range []string{"../../etc", "20261219-213356", "20261219-213356-a1b2c3"} {
+		if err := Show(repo, id, &bytes.Buffer{}); exitCode(err) != ExitUsage {
+			t.Errorf("show %q: %v, want exit %d", id, err, ExitUsage)
 		}
 	}
 }

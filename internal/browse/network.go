@@ -213,17 +213,27 @@ func (t *traffic) intercept(ctx context.Context, ev fetch.EventRequestPaused, i 
 // before the tab closes. A page that keeps a request open, like a long poll,
 // ends the wait after settleTimeout.
 func (t *traffic) settle(ctx context.Context) {
-	deadline := time.Now().Add(settleTimeout)
-	for time.Now().Before(deadline) {
+	t.waitQuiet(ctx, settleQuiet, settleTimeout)
+}
+
+// waitQuiet waits until no request has been in flight for quiet, for at most
+// limit. When it gives up, ok is false and open is how many were in flight.
+func (t *traffic) waitQuiet(ctx context.Context, quiet, limit time.Duration) (open int, ok bool) {
+	deadline := time.Now().Add(limit)
+	for {
 		t.mu.Lock()
-		idle := len(t.inFlight) == 0 && time.Since(t.lastChange) >= settleQuiet
+		open = len(t.inFlight)
+		idle := open == 0 && time.Since(t.lastChange) >= quiet
 		t.mu.Unlock()
 		if idle {
-			return
+			return 0, true
+		}
+		if !time.Now().Before(deadline) {
+			return open, false
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return open, false
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

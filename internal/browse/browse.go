@@ -58,17 +58,31 @@ type Options struct {
 // where it is. A failed step or check returns an *ExitError with ExitFailed,
 // after the evidence is written.
 func Run(ctx context.Context, opts Options) (string, error) {
-	origin, err := CheckServerURL(opts.URL)
-	if err != nil {
-		return "", &ExitError{Code: ExitUsage, Err: err}
-	}
 	raw, err := os.ReadFile(opts.Scenario)
 	if err != nil {
 		return "", exitError(ExitUsage, "can't read the scenario: %w", err)
 	}
+	return execute(ctx, opts, raw, opts.Scenario, "")
+}
+
+// Rerun runs the scenario stored in run.json of the run id again, against
+// opts.URL, as a new run. opts.Scenario is not used.
+func Rerun(ctx context.Context, id string, opts Options) (string, error) {
+	rec, _, err := loadRecord(opts.Dir, id)
+	if err != nil {
+		return "", err
+	}
+	return execute(ctx, opts, rec.Scenario, "the scenario of run "+id, id)
+}
+
+func execute(ctx context.Context, opts Options, raw []byte, source, rerunOf string) (string, error) {
+	origin, err := CheckServerURL(opts.URL)
+	if err != nil {
+		return "", &ExitError{Code: ExitUsage, Err: err}
+	}
 	sc, err := ParseScenario(raw)
 	if err != nil {
-		return "", exitError(ExitUsage, "%s: %w", opts.Scenario, err)
+		return "", exitError(ExitUsage, "%s: %w", source, err)
 	}
 	chrome, err := FindChrome(opts.Chrome)
 	if err != nil {
@@ -97,23 +111,23 @@ func Run(ctx context.Context, opts Options) (string, error) {
 		Unslop:   opts.Version,
 		Git:      gitState(opts.Dir),
 		Scenario: json.RawMessage(raw),
+		RerunOf:  rerunOf,
 	}
 	fmt.Fprintf(opts.Out, "browse: run %s against %s\n", id, origin)
-
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))...)
-	defer cancelAlloc()
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
-	defer cancelBrowser()
-	version, err := chromedp.CallBrowser(browserCtx, browser.GetVersion, cdp.Empty{})
-	if err != nil {
-		return "", exitError(ExitMissing, "starting %s failed: %w", chrome, err)
+	if rerunOf != "" {
+		fmt.Fprintf(opts.Out, "rerun of %s\n", rerunOf)
 	}
-	rec.Chrome = version.Product
 
 	for _, vp := range sc.Viewports {
+		browserCtx, stopChrome, product, err := startChrome(ctx, chrome)
+		if err != nil {
+			return "", err
+		}
+		rec.Chrome = product
 		res := runViewport(browserCtx, origin, vp, sc, filepath.Join(dir, vp.Name))
+		stopChrome()
 		rec.Viewports = append(rec.Viewports, res)
-		printViewport(opts.Out, res, vp)
+		printViewport(opts.Out, res)
 	}
 	rec.Finished = time.Now().UTC()
 	failures := rec.failures()
@@ -132,6 +146,24 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	}
 	fmt.Fprintln(opts.Out, "browse: passed")
 	return dir, nil
+}
+
+// startChrome starts a Chrome of its own for one viewport, with a new
+// temporary profile that chromedp deletes when it stops, so nothing (cookies,
+// caches, favicon fetches) carries over from another viewport.
+func startChrome(ctx context.Context, chrome string) (context.Context, context.CancelFunc, string, error) {
+	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))...)
+	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
+	stop := func() {
+		cancelBrowser()
+		cancelAlloc()
+	}
+	version, err := chromedp.CallBrowser(browserCtx, browser.GetVersion, cdp.Empty{})
+	if err != nil {
+		stop()
+		return nil, nil, "", exitError(ExitMissing, "starting %s failed: %w", chrome, err)
+	}
+	return browserCtx, stop, version.Product, nil
 }
 
 // FindChrome returns the Chrome or Chromium to run: the given path, or the
@@ -205,6 +237,7 @@ type Record struct {
 	Chrome    string           `json:"chrome"`
 	Git       GitState         `json:"git"`
 	Scenario  json.RawMessage  `json:"scenario"`
+	RerunOf   string           `json:"rerun_of,omitempty"` // the run whose scenario this one ran again
 	Viewports []ViewportResult `json:"viewports"`
 }
 
@@ -282,6 +315,7 @@ type StepResult struct {
 	MS     int64  `json:"ms"`
 	Status int64  `json:"status,omitempty"` // HTTP status of a goto
 	File   string `json:"file,omitempty"`   // a screenshot's file
+	Note   string `json:"note,omitempty"`   // something worth knowing about a step that passed
 	Error  string `json:"error,omitempty"`
 }
 
@@ -302,12 +336,16 @@ type ConsoleEntry struct {
 	Column int64  `json:"column,omitempty"`
 }
 
-func printViewport(w io.Writer, res ViewportResult, vp Viewport) {
+func printViewport(w io.Writer, res ViewportResult) {
+	vp := Viewport{Name: res.Name, Width: res.Width, Height: res.Height, Mobile: res.Mobile}
 	fmt.Fprintln(w, vp)
 	for _, s := range res.Steps {
-		if s.OK {
+		switch {
+		case s.OK && s.Note != "":
+			fmt.Fprintf(w, "  ok    %d %s (%dms; %s)\n", s.N, s.Step, s.MS, s.Note)
+		case s.OK:
 			fmt.Fprintf(w, "  ok    %d %s (%dms)\n", s.N, s.Step, s.MS)
-		} else {
+		default:
 			fmt.Fprintf(w, "  FAIL  %d %s: %s\n", s.N, s.Step, s.Error)
 		}
 	}
