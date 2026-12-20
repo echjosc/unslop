@@ -14,8 +14,11 @@
       "Bash(git push:*)",
       "Bash(git reset --hard:*)",
       "Bash(git rebase:*)",
+      "Bash(just dev:*)",
       "Read(./**/.env)",
-      "Read(./**/.env.*)"
+      "Read(./**/.env.*)",
+      "Read(./**/.dev.vars)",
+      "Read(./**/.dev.vars.*)"
     ]
   },
   "hooks": {

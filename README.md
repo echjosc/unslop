@@ -88,6 +88,14 @@ Spec Kit is set up by default: it adds `.specify/` and its `/speckit-*` skills, 
 5. PR → CI → `unslop-reviewer` → you review → merge.
 6. Every recurring finding climbs the ladder: a check beats a rule, and a rule beats a review comment.
 
+### Secret files
+
+Git must never track `.env`, `.env.*` or `.dev.vars*` files. CI fails if it does, and the Stop hook warns. Agents can't read them either. Name an example file you want to commit `env.example` or `example.dev.vars`.
+
+### Owner commits
+
+Agents follow rules you don't have to, like never editing `ROADMAP.md` or the harness. When you commit a change yourself, start the message with `owner:` (for example `owner: update roadmap`). `unslop-reviewer` treats those commits as your decisions and doesn't flag them as rule violations.
+
 ## Developing unslop
 
 ```bash

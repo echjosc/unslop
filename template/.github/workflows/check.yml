@@ -14,6 +14,16 @@ jobs:
     steps:
       # Pin these to commit SHAs (tools like pinact or zizmor help) and keep them updated.
       - uses: actions/checkout@v7
+      - name: No secret files in git
+        run: |
+          secrets=$(git -c core.quotePath=false ls-files -- ':(glob)**/.env' ':(glob)**/.env.*' ':(glob)**/.dev.vars*')
+          if [ -n "$secrets" ]; then
+            echo "git tracks files that hold secrets:"
+            echo "$secrets"
+            echo "Remove them from git (git rm --cached <file>), list them in .gitignore and rotate every secret they held."
+            echo "If one is an example file, rename it to env.example (or example.dev.vars)."
+            exit 1
+          fi
       - uses: jdx/mise-action@v5
       - run: just setup
       - run: just check

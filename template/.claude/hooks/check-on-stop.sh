@@ -18,6 +18,17 @@ if [ -x "$devserver" ] && url=$("$devserver" url 2>/dev/null); then
   echo "unslop: a dev server is still running at $url. Stop it when you're done: $devserver stop" >&2
 fi
 
+# Secrets never belong in git. Warn, don't block: the agent can't untrack files
+# or rotate secrets, and CI fails on them.
+secrets=$(git -c core.quotePath=false ls-files -- ':(glob)**/.env' ':(glob)**/.env.*' ':(glob)**/.dev.vars*' 2>/dev/null)
+if [ -n "$secrets" ]; then
+  {
+    echo "unslop: git tracks files that hold secrets, and CI will fail until they're gone:"
+    printf '%s\n' "$secrets"
+    echo "Tell the human: remove them from git (git rm --cached <file>), list them in .gitignore and rotate every secret they held. If one is an example file, rename it to env.example (or example.dev.vars). Don't read or print them."
+  } >&2
+fi
+
 # Every changed path: unstaged, staged and untracked. --no-renames lists both
 # sides of a rename, so moving code into docs/ still counts as a code change.
 changed=$({

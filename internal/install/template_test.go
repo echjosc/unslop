@@ -447,3 +447,159 @@ func TestHookRunsCheckFastWhenDocsAndCodeChanged(t *testing.T) {
 		t.Errorf("should run check-fast, got: %s", stderr)
 	}
 }
+
+// notSecretFiles look like secret files but aren't: env.example and
+// example.dev.vars are the names for committed example files.
+var notSecretFiles = []string{".envrc", "app/env.ts", "env.example", "app/example.dev.vars"}
+
+// commitSecretFiles commits files whose names mark them as holding secrets,
+// plus notSecretFiles, and returns the ones that do.
+func (r *hookRepo) commitSecretFiles() []string {
+	r.t.Helper()
+	if err := os.MkdirAll(filepath.Join(r.dir, "app"), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	secrets := []string{".env", "app/.env.local", ".dev.vars", "app/.dev.vars.staging"}
+	for _, name := range append(slices.Clone(notSecretFiles), secrets...) {
+		r.write(name, "made-up\n")
+	}
+	r.git("add", "-A")
+	r.git("commit", "-qm", "secrets")
+	return secrets
+}
+
+// The agent can't untrack files or rotate secrets, so blocking would only burn
+// its retries; CI is the hard gate.
+func TestHookWarnsWhileGitTracksSecretFiles(t *testing.T) {
+	r := newHookRepo(t)
+	r.setCheckFast(true)
+	secrets := r.commitSecretFiles()
+
+	code, stderr := r.stop()
+	if code != 0 {
+		t.Fatalf("exit %d, want 0: tracked secrets warn, they don't block", code)
+	}
+	for _, want := range []string{"git tracks files that hold secrets", "rename it to env.example (or example.dev.vars)"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("should say %q, got: %s", want, stderr)
+		}
+	}
+	for _, name := range secrets {
+		if !strings.Contains(stderr, name+"\n") {
+			t.Errorf("should list %s, got: %s", name, stderr)
+		}
+	}
+	for _, name := range notSecretFiles {
+		if strings.Contains(stderr, name+"\n") {
+			t.Errorf("%s doesn't hold secrets and shouldn't be listed, got: %s", name, stderr)
+		}
+	}
+	entries, _ := os.ReadDir(r.tmp)
+	if len(entries) != 0 {
+		t.Errorf("a warning must not count as a failed attempt, found %d counter files", len(entries))
+	}
+}
+
+func TestHookStillBlocksOnCheckFastWhileGitTracksSecretFiles(t *testing.T) {
+	r := newHookRepo(t)
+	r.commitSecretFiles()
+	r.write("f.txt", "changed\n")
+
+	code, stderr := r.stop()
+	if code != 2 {
+		t.Fatalf("exit %d, want 2 while check-fast fails", code)
+	}
+	if !strings.Contains(stderr, "git tracks files that hold secrets") || !strings.Contains(stderr, "check-fast failed (attempt 1 of 3)") {
+		t.Errorf("should warn about secrets and report check-fast, got: %s", stderr)
+	}
+}
+
+func TestHookIgnoresUntrackedSecretFiles(t *testing.T) {
+	r := newHookRepo(t)
+	r.setCheckFast(true)
+	r.write(".gitignore", ".env\n")
+	r.write(".env", "made-up\n")
+	r.write(".dev.vars", "made-up\n")
+
+	code, stderr := r.stop()
+	if code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+	if strings.Contains(stderr, "secrets") {
+		t.Errorf("shouldn't warn while git doesn't track them, got: %s", stderr)
+	}
+}
+
+// ciStepScript returns the run script of the named step in an installed workflow.
+func ciStepScript(t *testing.T, workflow, step string) string {
+	t.Helper()
+	b, err := os.ReadFile(workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	start := slices.IndexFunc(lines, func(line string) bool {
+		return strings.TrimSpace(line) == "- name: "+step
+	})
+	if start < 0 || start+1 >= len(lines) || strings.TrimSpace(lines[start+1]) != "run: |" {
+		t.Fatalf("%s has no step %q with a `run: |` block", workflow, step)
+	}
+	runIndent := len(lines[start+1]) - len(strings.TrimLeft(lines[start+1], " "))
+	var script []string
+	for _, line := range lines[start+2:] {
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if strings.TrimSpace(line) != "" && indent <= runIndent {
+			break
+		}
+		script = append(script, strings.TrimPrefix(line, strings.Repeat(" ", runIndent+2)))
+	}
+	return strings.Join(script, "\n")
+}
+
+// runCIStep runs the step's script in the repo the way GitHub Actions runs a bash step.
+func (r *hookRepo) runCIStep(step string) (int, string) {
+	r.t.Helper()
+	installed := filepath.Dir(filepath.Dir(filepath.Dir(r.hook)))
+	script := filepath.Join(r.tmp, "step.sh")
+	if err := os.WriteFile(script, []byte(ciStepScript(r.t, filepath.Join(installed, ".github/workflows/check.yml"), step)), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", script)
+	cmd.Dir = r.dir
+	out, err := cmd.CombinedOutput()
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		return exitErr.ExitCode(), string(out)
+	} else if err != nil {
+		r.t.Fatalf("running CI step: %v", err)
+	}
+	return 0, string(out)
+}
+
+func TestCIFailsWhenGitTracksSecretFiles(t *testing.T) {
+	r := newHookRepo(t)
+	r.write(".env", "made-up\n")
+	if code, out := r.runCIStep("No secret files in git"); code != 0 {
+		t.Fatalf("exit %d, want 0 while git doesn't track .env: %s", code, out)
+	}
+
+	secrets := r.commitSecretFiles()
+	code, out := r.runCIStep("No secret files in git")
+	if code == 0 {
+		t.Fatalf("exit 0, want a failure while git tracks %v", secrets)
+	}
+	for _, want := range []string{"git tracks files that hold secrets:", "rename it to env.example (or example.dev.vars)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("should say %q, got: %s", want, out)
+		}
+	}
+	for _, name := range secrets {
+		if !strings.Contains(out, name+"\n") {
+			t.Errorf("should list %s, got: %s", name, out)
+		}
+	}
+	for _, name := range notSecretFiles {
+		if strings.Contains(out, name+"\n") {
+			t.Errorf("%s doesn't hold secrets and shouldn't be listed, got: %s", name, out)
+		}
+	}
+}
