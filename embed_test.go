@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -60,6 +61,59 @@ func TestSettingsAllowRulesAreExactlyTheReviewedList(t *testing.T) {
 	}
 	if !slices.Equal(settings.Permissions.Allow, expectedAllowRules) {
 		t.Errorf("settings.json allow rules changed:\n got  %q\n want %q\nCheck that no allow-listed script runs its arguments, then update expectedAllowRules.", settings.Permissions.Allow, expectedAllowRules)
+	}
+}
+
+// A stack's settings.json replaces the template's, so it must be the
+// template's with only these allow rules added, each reviewed like the list
+// above: serverfn.sh passes its arguments to node as data and never runs them.
+var expectedStackAllowRules = map[string][]string{
+	"tanstack-start-cloudflare": {"Bash(.claude/skills/unslop-verify/bin/serverfn.sh:*)"},
+}
+
+func TestStackSettingsAreTheTemplatesPlusReviewedAllowRules(t *testing.T) {
+	parse := func(fsys fs.FS) map[string]any {
+		t.Helper()
+		b, err := fs.ReadFile(fsys, ".claude/settings.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]any
+		if err := json.Unmarshal(b, &settings); err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+	template := parse(Template())
+	for _, name := range StackNames() {
+		stack, err := Stack(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Stat(stack, ".claude/settings.json"); err != nil {
+			if len(expectedStackAllowRules[name]) > 0 {
+				t.Errorf("stack %s has no .claude/settings.json for its allow rules %q", name, expectedStackAllowRules[name])
+			}
+			continue
+		}
+		settings := parse(stack)
+		permissions := settings["permissions"].(map[string]any)
+		var extra []string
+		var rest []any
+		for _, rule := range permissions["allow"].([]any) {
+			if slices.Contains(expectedStackAllowRules[name], rule.(string)) {
+				extra = append(extra, rule.(string))
+			} else {
+				rest = append(rest, rule)
+			}
+		}
+		if !slices.Equal(extra, expectedStackAllowRules[name]) {
+			t.Errorf("stack %s allow rules: got extra %q, want %q", name, extra, expectedStackAllowRules[name])
+		}
+		permissions["allow"] = rest
+		if !reflect.DeepEqual(settings, template) {
+			t.Errorf("stacks/%s/.claude/settings.json differs from the template's by more than its reviewed allow rules %q: keep it in step with template/.claude/settings.json", name, expectedStackAllowRules[name])
+		}
 	}
 }
 

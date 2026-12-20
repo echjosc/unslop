@@ -14,9 +14,12 @@
 # Exit codes: 0 passed, 1 a step or check failed (for show: or a file changed),
 # 2 bad arguments, scenario or run id, 3 something it needs is missing (unslop,
 # Chrome, the dev server).
+#
+# It runs the unslop mise.toml pins. Set UNSLOP_BIN to the path of another
+# unslop binary to run that one instead, for example a dev build under test.
 set -euo pipefail
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 missing() { echo "browser: $*" >&2; exit 3; }
 
 case "${1:-}" in
@@ -27,8 +30,13 @@ esac
 # The browser is driven by 'unslop browse', which reads these arguments as data.
 # Use the unslop mise.toml pins: an older one on PATH may lack what the
 # scenario needs. Without mise, or without the pinned version installed, fall
-# back to PATH and say so.
-if ! command -v mise > /dev/null; then
+# back to PATH and say so. UNSLOP_BIN overrides both.
+if [ -n "${UNSLOP_BIN:-}" ]; then
+  [ -x "$UNSLOP_BIN" ] && [ ! -d "$UNSLOP_BIN" ] \
+    || missing "UNSLOP_BIN is set to $UNSLOP_BIN, which isn't an executable file. Point it at an unslop binary, or unset it to use the one mise.toml pins."
+  unslop=$UNSLOP_BIN
+  reason=""
+elif ! command -v mise > /dev/null; then
   reason="mise isn't installed"
 elif ! mise_error=$(mise which unslop 2>&1 > /dev/null); then
   reason="mise has no unslop for this repo (${mise_error%%$'\n'*})"

@@ -141,6 +141,8 @@ var liteFiles = map[string]bool{
 	".claude/skills/unslop-verify/bin/devserver.sh": true,
 	".claude/skills/unslop-verify/bin/scratch.sh":   true,
 	".claude/skills/unslop-verify/bin/browser.sh":   true,
+	".claude/skills/unslop-verify/bin/serverfn.sh":  true,
+	".claude/skills/unslop-verify/bin/serverfn.mjs": true,
 }
 
 // harnessFile is one file to install and the file system it comes from.

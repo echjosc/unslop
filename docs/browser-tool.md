@@ -19,6 +19,8 @@ browser.sh rerun --url URL RUN-ID          # run a stored run's scenario again, 
 
 The script runs the `unslop` that `mise which unslop` names, which is the version the repo's `mise.toml` pins. Without mise, or when mise has no `unslop` for the repo (say the pinned version isn't installed), it uses the one on `PATH` and says so on stderr, with mise's reason and the version it found.
 
+`UNSLOP_BIN` overrides both: set to the path of an `unslop` binary, the script runs that one, for example a dev build (`go build -o .tmp/unslop ./cmd/unslop`, then `UNSLOP_BIN=$PWD/.tmp/unslop`). A path that isn't an executable file exits 3. The `browse show` check still applies (`TestBrowserShRunsUnslopBin`, `TestBrowserShFailsClearlyWhenUnslopBinIsNotExecutable`).
+
 ## Exit codes
 
 | Code | `run` / `rerun` | `show` |

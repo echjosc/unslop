@@ -1,6 +1,6 @@
 # TanStack Start on Cloudflare Workers
 
-`unslop init --stack tanstack-start-cloudflare` writes these recipes into `.unslop/recipes.just`, which the Justfile imports, and adds Node and pnpm to `mise.toml`.
+`unslop init --stack tanstack-start-cloudflare` writes these recipes into `.unslop/recipes.just`, which the Justfile imports, adds Node and pnpm to `mise.toml`, and adds `serverfn.sh` to `.claude/skills/unslop-verify/bin/` with its allow rule in `.claude/settings.json` (see [Verification](#verification)).
 
 ## Recipes
 
@@ -181,5 +181,16 @@ Then run `just setup`. It regenerates the binding types, and it applies migratio
 
 - `.claude/skills/unslop-verify/bin/browser.sh` checks routes at phone and desktop widths and keeps screenshots. It needs Chrome or Chromium installed.
 - Server functions: on the dev server, the client calls a `createServerFn` with `POST /_serverFn/<id>`, where the id is base64url JSON naming the file and export, like `{"file":"/src/routes/trip.tsx?tss-serverfn-split","export":"createTrip_createServerFn_handler"}`. Target one in `intercept` or `expect_requests` by its name: `{"method": "POST", "path": "/_serverFn/*", "contains": "createTrip", ...}`. run.json's `"requests"` shows each one's decoded id. (Checked on TanStack Start 1.170.)
+- To call a server function directly (an unhappy path the form can't reach, a refused input, the data before and after), use `.claude/skills/unslop-verify/bin/serverfn.sh --url <URL from devserver.sh> <name> '<input JSON>'`, from the repo root like the other tools, never `curl`. It prints the request, the HTTP status and the decoded result or error, and exits 0 for a result and 1 for an error. A refused call is HTTP 200 with the error inside the encoded body, so judge a call by its exit code and its `error:` line, never by the status:
+
+  ```
+  $ .claude/skills/unslop-verify/bin/serverfn.sh --url http://localhost:3000/ joinTrip '{"inviteToken":"0000","memberName":"Ben"}'
+  POST /_serverFn/eyJmaWxlIjoi...
+    (joinTrip in src/trips/trips.functions.ts, input {"inviteToken":"0000","memberName":"Ben"})
+  status: 200
+  error: Error: Invite not found
+  ```
+
+  It finds the function by name: the one file under `src/` with `export const <name> = createServerFn(...)`, whose `method` (GET by default) decides whether the input goes in the body or in `?payload=`. The id is the dev server's, base64url JSON of that file and `<name>_createServerFn_handler`, so it works only against `pnpm dev`, not a production build. It sends the headers the app's client sends (`origin` and `sec-fetch-site: same-origin`, without which the server answers 403, and `x-tsr-serverFn: true`). It encodes and decodes with the `seroval` and `@tanstack/router-core` that the app's `@tanstack/react-start` (or `solid-start`, `vue-start`) uses, from `node_modules`, so run `just setup` first; without them it exits 3. Arguments are data: the name must be an identifier, the input is parsed as JSON, and only a local `http://` URL is accepted. A streamed result (one holding a promise or a stream) isn't decoded; it prints the raw body and exits 1.
 - Pages are server-rendered, so acting before React hydrates would submit a form natively (a `GET` to the same page with `?`) or type into an input that hydration then resets. `browser.sh` waits for that after each page load (quiet network, idle page), so a scenario can `fill` and `click` straight after `goto`. If a step still seems to do nothing, look for a native `GET` to the same page in run.json's `"requests"`.
 - For anything that touches D1, verify against local state: `just reset`, then exercise the feature and query the result with `pnpm wrangler d1 execute DB --local --command "..."`.

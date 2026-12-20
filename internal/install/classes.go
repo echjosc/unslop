@@ -28,6 +28,8 @@ var classes = map[string]ownership{
 	".claude/skills/unslop-verify/bin/devserver.sh": owned,
 	".claude/skills/unslop-verify/bin/scratch.sh":   owned,
 	".claude/skills/unslop-verify/bin/browser.sh":   owned,
+	".claude/skills/unslop-verify/bin/serverfn.sh":  owned,
+	".claude/skills/unslop-verify/bin/serverfn.mjs": owned,
 	".claude/skills/unslop-ladder/SKILL.md":         owned,
 	".claude/skills/unslop-garden/SKILL.md":         owned,
 	".unslop/recipes.just":                          owned,

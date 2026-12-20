@@ -125,3 +125,31 @@ exit 0
 		t.Errorf("exit %d, output:\n%s", code, out)
 	}
 }
+
+// UNSLOP_BIN points browser.sh at a dev build of unslop, ahead of mise and PATH.
+func TestBrowserShRunsUnslopBin(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "args")
+	devBuild := fakeScript(t, "unslop-dev", `[ "$1 $2 $3" = "browse show --help" ] && exit 0
+printf 'dev %s\n' "$@" > "`+log+`"
+exit 1
+`)
+	t.Setenv("UNSLOP_BIN", devBuild)
+	out, code, _ := runBrowserShWithMise(t,
+		`printf 'mise ran\n' > "`+log+`"; exit 1`,
+		`printf 'from PATH\n' > "`+log+`"; exit 0`,
+		"show", "20261219-213356-a1b2c3")
+	if code != 1 {
+		t.Errorf("exit %d, want the dev build's exit code 1:\n%s", code, out)
+	}
+	if got := read(t, log); got != "dev browse\ndev show\ndev 20261219-213356-a1b2c3\n" {
+		t.Errorf("UNSLOP_BIN wasn't the unslop that ran; log:\n%s", got)
+	}
+}
+
+func TestBrowserShFailsClearlyWhenUnslopBinIsNotExecutable(t *testing.T) {
+	t.Setenv("UNSLOP_BIN", filepath.Join(t.TempDir(), "missing"))
+	out, code, _ := runBrowserSh(t, `exit 0`, "show", "20261219-213356-a1b2c3")
+	if code != 3 || !strings.Contains(out, "UNSLOP_BIN is set to") || !strings.Contains(out, "isn't an executable file") {
+		t.Errorf("exit %d, output:\n%s", code, out)
+	}
+}

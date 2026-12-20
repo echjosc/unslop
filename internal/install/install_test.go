@@ -378,8 +378,8 @@ func TestStackReplacesRecipes(t *testing.T) {
 	if read(t, filepath.Join(dir, "Justfile")) != templateFile(t, "Justfile") {
 		t.Error("Justfile should be the template's, which imports the stack's recipes")
 	}
-	if want := templateFileCount(t) + 1; res.Added != want {
-		t.Errorf("added %d files, want the full template plus vitest.config.ts (%d)", res.Added, want)
+	if want := templateFileCount(t) + 3; res.Added != want {
+		t.Errorf("added %d files, want the full template plus vitest.config.ts, serverfn.sh and serverfn.mjs (%d)", res.Added, want)
 	}
 	if strings.Contains(out.String(), "Implement the five recipes") {
 		t.Errorf("next steps should skip implementing recipes when a stack is used:\n%s", out)
