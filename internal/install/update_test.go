@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -99,14 +100,30 @@ func mustUpdate(t *testing.T, opts UpdateOptions) UpdateResult {
 }
 
 // actionLine finds the output line for rel and returns its action label.
+// It records the label, so TestMain can check that every action is tested.
 func actionLine(out, rel string) string {
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[1] == rel {
+			testedUpdateActions.Store(updateAction(fields[0]), true)
 			return fields[0]
 		}
 	}
 	return ""
+}
+
+var testedUpdateActions sync.Map
+
+// untestedUpdateActions lists the update actions no test read back with
+// actionLine. Only meaningful after the whole package ran.
+func untestedUpdateActions() []updateAction {
+	var untested []updateAction
+	for _, action := range []updateAction{updateAdd, updateSame, updateReplace, updateKeep, updateRemove, updateMerge, updateMigrate, updateConflict} {
+		if _, ok := testedUpdateActions.Load(action); !ok {
+			untested = append(untested, action)
+		}
+	}
+	return untested
 }
 
 const hookPath = ".claude/hooks/check-on-stop.sh"
@@ -247,6 +264,9 @@ func TestUpdateRemovesFilesUnslopDropped(t *testing.T) {
 	opts, out = updateOpts(dir, newRelease)
 	opts.Force = true
 	mustUpdate(t, opts)
+	if got := actionLine(out.String(), garden); got != "remove" {
+		t.Errorf("unedited %s action = %q, want remove\n%s", garden, got, out)
+	}
 	for _, rel := range []string{garden, ladder} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
 			t.Errorf("%s should be removed: %v\n%s", rel, err, out)

@@ -149,6 +149,11 @@ func TestLegacyTripmatesShapedRepoMigratesWithNoConflicts(t *testing.T) {
 			t.Errorf("dry run output is missing %q:\n%s", want, out)
 		}
 	}
+	for _, rel := range []string{"AGENTS.md", "Justfile"} {
+		if got := actionLine(out.String(), rel); got != "migrate" {
+			t.Errorf("%s action = %q, want migrate", rel, got)
+		}
+	}
 
 	opts, out = legacyUpdateOpts(dir)
 	res := mustUpdate(t, opts)

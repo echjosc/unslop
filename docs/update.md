@@ -1,6 +1,6 @@
 # `unslop update` (design)
 
-Status: decisions recorded (see Decisions); phases 1 to 4 built, phase 5 not yet.
+Status: decisions recorded (see Decisions); phases 1 to 5 built, phase 6 not yet.
 
 `unslop update` upgrades the harness in a repo that already has unslop installed. Today the only way to upgrade is to re-run `unslop init`, which writes `<file>.unslop-new` for every file that differs, edited or not. Since `mise.toml` pins unslop, every release means hand-merging every harness file in every repo.
 
@@ -332,8 +332,13 @@ Each phase ends with `just check` green and a Go test for its new behavior.
    - Run `unslop update`, then `git diff --stat` and `git diff`.
    - Run `just setup && just check` in the clone (uses the network for pnpm; this is manual verification, not a Go test).
    - Run `unslop update` again and check that everything is `same`.
-   - On a second clone, edit `unslop-verify/SKILL.md` and check that update reports the conflict, writes nothing else and exits 1; then that `--force` replaces it.
+   - On a second clone, edit a line of unslop's text in AGENTS.md and check that update reports the conflict, writes nothing else and exits 1; then that `--force` replaces it.
    - The report includes all of that output.
+   - Test: every update action (`add`, `same`, `replace`, `keep`, `remove`, `merge`, `migrate`, `conflict`) is checked by at least one test; a full test run fails otherwise.
+6. **One engine for init and update.**
+   - Merge init and update into the single plan-then-apply engine described in "How init and update share code".
+   - Under `--no-speckit`, init leaves the `pipx:specify-cli` line out of `mise.toml` (see "What init writes from now on").
+   - The template's `.claude/settings.json` denies `git add`.
 
 ## Decisions
 
@@ -349,3 +354,9 @@ Decided by the owner on 2026-12-19.
 8. **The legacy table is frozen** at v0.1.0 to v0.3.0 and never maintained again.
 9. **Changing stack or lite during update is out of scope.** Update keeps what `.unslop.json` records. (Not answered separately; stays as proposed.)
 10. **Brief correction:** the brief was wrong; tripmates' `mise.toml` is unedited.
+
+Decided by the owner on 2026-12-20, after phase 4.
+
+11. **The Spec Kit constitution path stays as built.** Update installs unslop's constitution over Spec Kit's blank `[PROJECT_NAME]` template.
+12. **A legacy repo's settings and mise base is the release `.unslop.json` records**, falling back to the closest legacy version when that release has no such file.
+13. **Merging init and update into one engine is phase 6**, together with the `specify-cli` line under `--no-speckit` and denying `git add` in the template settings.

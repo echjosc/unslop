@@ -2,6 +2,7 @@ package install
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -32,7 +33,24 @@ func TestMain(m *testing.M) {
 		runFakeDevServer(mode)
 		return
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if code == 0 && wholePackageRan() {
+		if untested := untestedUpdateActions(); len(untested) > 0 {
+			fmt.Printf("FAIL: no test checks the update actions %v; add a test whose actionLine returns each\n", untested)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+// wholePackageRan reports whether every update test ran: no -run or -skip
+// filter, and git installed (the update tests skip without it).
+func wholePackageRan() bool {
+	if flag.Lookup("test.run").Value.String() != "" || flag.Lookup("test.skip").Value.String() != "" {
+		return false
+	}
+	_, err := exec.LookPath("git")
+	return err == nil
 }
 
 func runFakeDevServer(mode string) {
