@@ -144,5 +144,5 @@ Then run `just setup`. It regenerates the binding types, and it applies migratio
 
 ## Verification
 
-- A `screenshot` tool in `.claude/skills/unslop-verify/bin/` that captures routes at mobile and desktop widths.
+- `.claude/skills/unslop-verify/bin/browser.sh` checks routes at phone and desktop widths and keeps screenshots. It needs Chrome or Chromium installed.
 - For anything that touches D1, verify against local state: `just reset`, then exercise the feature and query the result with `pnpm wrangler d1 execute DB --local --command "..."`.

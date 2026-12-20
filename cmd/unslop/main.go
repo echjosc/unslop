@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/echjosc/unslop"
+	"github.com/echjosc/unslop/internal/browse"
 	"github.com/echjosc/unslop/internal/install"
 )
 
@@ -24,6 +26,10 @@ var version = "dev"
 
 func main() {
 	if err := execute(context.Background(), os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		var exit *browse.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.Code)
+		}
 		os.Exit(1)
 	}
 }
@@ -46,7 +52,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		Long: "unslop adds a harness to a repo: rules agents follow, gates they can't skip,\n" +
 			"verification skills, and Spec Kit for planning. The method is in METHOD.md.",
 	}
-	root.AddCommand(newInit(stdout), newVersion(stdout))
+	root.AddCommand(newInit(stdout), newBrowse(stdout), newVersion(stdout))
 	return root
 }
 
@@ -95,9 +101,57 @@ func newInit(stdout io.Writer) *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what would change, write nothing")
 	cmd.Flags().BoolVar(&noSpecKit, "no-speckit", false, "skip Spec Kit (for tiny repos that won't plan features)")
 	cmd.Flags().BoolVar(&noTools, "no-tools", false, "don't run 'mise install' after writing mise.toml")
-	cmd.Flags().BoolVar(&lite, "lite", false, "install only AGENTS.md, CLAUDE.md, the Justfile, the Stop hook, devserver.sh and scratch.sh (implies --no-speckit)")
+	cmd.Flags().BoolVar(&lite, "lite", false, "install only AGENTS.md, CLAUDE.md, the Justfile, the Stop hook, devserver.sh, scratch.sh and browser.sh (implies --no-speckit)")
 	cmd.Flags().StringVar(&stackName, "stack", "", "write a Justfile with working recipes for a stack: "+strings.Join(unslop.StackNames(), ", "))
 	return cmd
+}
+
+func newBrowse(stdout io.Writer) *cobra.Command {
+	browseCmd := &cobra.Command{
+		Use:   "browse",
+		Short: "Check pages of the local dev server in headless Chrome",
+		Long: "Runs a scenario against the local dev server in headless Chrome and keeps\n" +
+			"the evidence. Agents run it through .claude/skills/unslop-verify/bin/browser.sh.",
+	}
+	var serverURL string
+	run := &cobra.Command{
+		Use:   "run --url URL SCENARIO.json",
+		Short: "Run a scenario at each viewport and save the evidence",
+		Long: "Opens each viewport in a fresh browser context, runs the steps, and saves\n" +
+			"run.json, page.txt and screenshots in <git common dir>/unslop-evidence/<run-id>/.\n" +
+			"At phone width it fails a page with no viewport meta tag or with sideways scroll.\n\n" +
+			"Chrome comes from UNSLOP_CHROME or the usual install locations; it's never downloaded.\n\n" +
+			"Exit codes: 0 passed, 1 a step or check failed, 2 bad arguments or scenario,\n" +
+			"3 something it needs is missing (Chrome, git, the dev server).",
+		Example: "  unslop browse run --url http://localhost:5173 .tmp/scratch/check/scenario.json",
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return &browse.ExitError{Code: browse.ExitUsage, Err: fmt.Errorf("run takes one scenario file, got %d arguments", len(args))}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			_, err = browse.Run(cmd.Context(), browse.Options{
+				Dir:      dir,
+				URL:      serverURL,
+				Scenario: args[0],
+				Chrome:   os.Getenv("UNSLOP_CHROME"),
+				Version:  currentVersion(),
+				Out:      stdout,
+			})
+			return err
+		},
+	}
+	run.Flags().StringVar(&serverURL, "url", "", "the dev server's URL, as devserver.sh start prints it (localhost only)")
+	run.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return &browse.ExitError{Code: browse.ExitUsage, Err: err}
+	})
+	browseCmd.AddCommand(run)
+	return browseCmd
 }
 
 func newVersion(stdout io.Writer) *cobra.Command {

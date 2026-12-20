@@ -30,5 +30,5 @@ check:
 
 ## Verification
 
-- A `screenshot` tool in `.claude/skills/unslop-verify/bin/` that captures pages at mobile and desktop widths.
+- `.claude/skills/unslop-verify/bin/browser.sh` checks pages at phone and desktop widths and keeps screenshots. It needs Chrome or Chromium installed.
 - A demo page per component or section that renders every fixture, so agents can look at all states at once.

@@ -33,5 +33,5 @@ check:
 
 ## Verification
 
-- A tool that opens the app and screenshots key screens.
+- `.claude/skills/unslop-verify/bin/browser.sh` opens the app at phone and desktop widths and screenshots key screens.
 - For browser extensions: a scripted way to load the extension in a test browser and open its popup or pages.

@@ -1,0 +1,422 @@
+package browse
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path"
+	"time"
+
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/chromedp"
+)
+
+const (
+	defaultStepTimeout = 10 * time.Second
+	navigateTimeout    = 30 * time.Second
+	captureTimeout     = 15 * time.Second
+)
+
+// page runs steps in one tab, in a browser context of its own, so cookies and
+// storage don't carry over from another viewport.
+type page struct {
+	ctx    context.Context
+	origin string
+	vp     Viewport
+	dir    string
+	res    *ViewportResult
+	checks map[string]int // check+path -> index in res.Checks
+}
+
+func runViewport(browserCtx context.Context, origin string, vp Viewport, steps []Step, dir string) ViewportResult {
+	res := ViewportResult{
+		Name: vp.Name, Width: vp.Width, Height: vp.Height, Mobile: vp.Mobile,
+		Steps: []StepResult{}, Checks: []CheckResult{}, Console: []ConsoleEntry{}, Files: map[string]string{},
+	}
+	ctx, cancel := chromedp.NewContext(browserCtx, chromedp.WithNewBrowserContext())
+	defer cancel()
+	emulate := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.Scale)}
+	if vp.Mobile {
+		emulate = append(emulate, chromedp.EmulateMobile, chromedp.EmulateTouch)
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(vp.Width, vp.Height, emulate...)); err != nil {
+		res.Errors = append(res.Errors, "setting the viewport failed: "+err.Error())
+		return res
+	}
+	console := collectConsole(ctx)
+
+	p := &page{ctx: ctx, origin: origin, vp: vp, dir: dir, res: &res, checks: map[string]int{}}
+	for i, step := range steps {
+		start := time.Now()
+		r := StepResult{N: i + 1, Step: step.String()}
+		err := p.run(step, &r)
+		r.MS = time.Since(start).Milliseconds()
+		r.OK = err == nil
+		if err != nil {
+			r.Error = err.Error()
+		}
+		res.Steps = append(res.Steps, r)
+		if err != nil {
+			break // later steps depend on this one
+		}
+	}
+	p.captureFinal()
+
+	cancel()
+	res.Console = console()
+	return res
+}
+
+func (p *page) run(step Step, r *StepResult) error {
+	switch {
+	case step.Goto != nil:
+		ctx, cancel := context.WithTimeout(p.ctx, navigateTimeout)
+		defer cancel()
+		resp, err := chromedp.Run(ctx, chromedp.NavigateResponse(p.origin+*step.Goto))
+		if err != nil {
+			return err
+		}
+		r.Status = resp.Status
+		p.checkPhone()
+		return nil
+	case step.Fill != nil:
+		if _, err := p.find(step.Fill.Element, "fill"); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(p.ctx, defaultStepTimeout)
+		defer cancel()
+		_, err := chromedp.Call(ctx, input.InsertText, input.InsertTextParams{Text: *step.Fill.Value})
+		return err
+	case step.Click != nil:
+		return p.click(*step.Click)
+	case step.WaitFor != nil:
+		if err := p.waitFor(*step.WaitFor); err != nil {
+			return err
+		}
+		p.checkPhone()
+		return nil
+	default:
+		name := *step.Screenshot + ".png"
+		if err := p.screenshot(name); err != nil {
+			return err
+		}
+		r.File = name
+		return nil
+	}
+}
+
+func timeout(ms int) time.Duration {
+	if ms == 0 {
+		return defaultStepTimeout
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// found is what findScript returns: ok, or why not yet (wait), or why never (error).
+type found struct {
+	OK    bool    `json:"ok"`
+	Wait  string  `json:"wait"`
+	Error string  `json:"error"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+}
+
+// find waits for the element and prepares it for the action: for "fill" it
+// focuses the field and selects its content; for "click" it scrolls the
+// element into view and returns its center, once nothing covers it.
+func (p *page) find(el Element, action string) (found, error) {
+	var f found
+	err := poll(p.ctx, timeout(el.TimeoutMS), func(ctx context.Context) error {
+		var err error
+		f, err = chromedp.Run(ctx, chromedp.Evaluate[found](call(findScript, el, action)))
+		switch {
+		case err != nil:
+			return err
+		case f.Error != "":
+			return &finalError{fmt.Errorf("%s", f.Error)}
+		case !f.OK:
+			return fmt.Errorf("%s", f.Wait)
+		}
+		return nil
+	})
+	return f, err
+}
+
+func (p *page) click(el Element) error {
+	f, err := p.find(el, "click")
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, defaultStepTimeout)
+	defer cancel()
+	if p.vp.Mobile {
+		return chromedp.Do(ctx, chromedp.TapXY(f.X, f.Y))
+	}
+	return chromedp.Do(ctx, chromedp.MouseClickXY(f.X, f.Y))
+}
+
+func (p *page) waitFor(w WaitFor) error {
+	return poll(p.ctx, timeout(w.TimeoutMS), func(ctx context.Context) error {
+		if w.Path != "" {
+			at, err := chromedp.Run(ctx, chromedp.Evaluate[string]("location.pathname"))
+			if err != nil {
+				return err
+			}
+			if ok, _ := path.Match(w.Path, at); !ok { // the pattern was checked when the scenario was read
+				return fmt.Errorf("the page is at %s", at)
+			}
+			return nil
+		}
+		shows, err := chromedp.Run(ctx, chromedp.Evaluate[bool](call(showsTextScript, w.Text)))
+		if err != nil {
+			return err
+		}
+		if !shows {
+			return fmt.Errorf("the page doesn't show %q", w.Text)
+		}
+		return nil
+	})
+}
+
+func (p *page) screenshot(name string) error {
+	ctx, cancel := context.WithTimeout(p.ctx, captureTimeout)
+	defer cancel()
+	png, err := chromedp.Run(ctx, chromedp.FullScreenshot(100)) // quality 100 is PNG
+	if err != nil {
+		return err
+	}
+	return p.res.writeEvidence(p.dir, name, png)
+}
+
+// captureFinal saves the page text and a final screenshot, and runs the phone
+// checks once more, whether or not the steps passed.
+func (p *page) captureFinal() {
+	ctx, cancel := context.WithTimeout(p.ctx, captureTimeout)
+	defer cancel()
+	if loc, err := chromedp.Run(ctx, chromedp.Location()); err != nil {
+		p.fail("reading the final URL: %v", err)
+	} else {
+		p.res.FinalURL = loc
+	}
+	if text, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body ? document.body.innerText : ""`)); err != nil {
+		p.fail("reading the page text: %v", err)
+	} else if err := p.res.writeEvidence(p.dir, "page.txt", []byte(text)); err != nil {
+		p.fail("saving the page text: %v", err)
+	}
+	if err := p.screenshot("final.png"); err != nil {
+		p.fail("taking the final screenshot: %v", err)
+	}
+	p.checkPhone()
+}
+
+func (p *page) fail(format string, args ...any) {
+	p.res.Errors = append(p.res.Errors, fmt.Sprintf(format, args...))
+}
+
+// layout is what layoutScript returns.
+type layout struct {
+	Path        string  `json:"path"`
+	HasMeta     bool    `json:"hasMeta"`
+	Meta        string  `json:"meta"`
+	DeviceWidth bool    `json:"deviceWidth"`
+	ScrollWidth float64 `json:"scrollWidth"`
+	Viewport    float64 `json:"viewport"`
+	Widest      string  `json:"widest"`
+	WidestWidth float64 `json:"widestWidth"`
+	WidestRight float64 `json:"widestRight"`
+}
+
+// checkPhone checks, at phone width only, that the page has a viewport meta
+// tag with width=device-width and doesn't scroll sideways. Each check is
+// recorded once per page path; a later failure on the same path replaces a pass.
+func (p *page) checkPhone() {
+	if !p.vp.Mobile {
+		return
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, captureTimeout)
+	defer cancel()
+	l, err := chromedp.Run(ctx, chromedp.Evaluate[layout](layoutScript))
+	if err != nil {
+		p.fail("running the phone checks: %v", err)
+		return
+	}
+	meta := CheckResult{Check: "viewport-meta", Path: l.Path, OK: l.DeviceWidth}
+	switch {
+	case !l.HasMeta:
+		meta.Detail = `no <meta name="viewport">, so phones lay the page out 980px wide and shrink it. Add <meta name="viewport" content="width=device-width, initial-scale=1">`
+	case !l.DeviceWidth:
+		meta.Detail = fmt.Sprintf(`<meta name="viewport" content=%q> has no width=device-width`, l.Meta)
+	}
+	p.record(meta)
+
+	scroll := CheckResult{Check: "no-sideways-scroll", Path: l.Path, OK: l.ScrollWidth <= l.Viewport}
+	if !scroll.OK {
+		scroll.Detail = fmt.Sprintf("the page is %.0fpx wide in a %.0fpx viewport", l.ScrollWidth, l.Viewport)
+		if l.Widest != "" {
+			scroll.Detail += fmt.Sprintf("; widest overflowing element: %s (%.0fpx wide, right edge at %.0fpx)", l.Widest, l.WidestWidth, l.WidestRight)
+		} else {
+			scroll.Detail += "; no single element sticks out (look for negative margins or transforms)"
+		}
+	}
+	p.record(scroll)
+}
+
+func (p *page) record(c CheckResult) {
+	key := c.Check + "\x00" + c.Path
+	i, seen := p.checks[key]
+	switch {
+	case !seen:
+		p.checks[key] = len(p.res.Checks)
+		p.res.Checks = append(p.res.Checks, c)
+	case p.res.Checks[i].OK && !c.OK:
+		p.res.Checks[i] = c
+	}
+}
+
+// collectConsole records console errors and uncaught exceptions in the tab
+// until its context ends, then returns them.
+func collectConsole(ctx context.Context) func() []ConsoleEntry {
+	messages := chromedp.Console(ctx)
+	done := make(chan []ConsoleEntry, 1)
+	go func() {
+		entries := []ConsoleEntry{}
+		for m, err := range messages {
+			if err != nil {
+				break // the stream ends with the context's error when the tab closes
+			}
+			if m.Type != chromedp.ConsoleError && !m.IsException() {
+				continue
+			}
+			e := ConsoleEntry{Type: string(m.Type), Text: m.Text, URL: m.URL}
+			if m.URL != "" {
+				e.Line, e.Column = m.Line+1, m.Column+1
+			}
+			entries = append(entries, e)
+		}
+		done <- entries
+	}()
+	return func() []ConsoleEntry { return <-done }
+}
+
+// call builds a call of a JavaScript function with JSON-encoded arguments, so
+// values from the scenario reach the page only as data.
+func call(fn string, args ...any) string {
+	s := "(" + fn + ")("
+	for i, a := range args {
+		b, err := json.Marshal(a)
+		if err != nil {
+			panic(err) // strings and Element always encode
+		}
+		if i > 0 {
+			s += ", "
+		}
+		s += string(b)
+	}
+	return s + ")"
+}
+
+const describeJS = `const describe = (el) => {
+  let s = el.tagName.toLowerCase();
+  if (el.id) s += "#" + el.id;
+  for (const c of Array.from(el.classList).slice(0, 3)) s += "." + c;
+  return s;
+};`
+
+const findScript = `function (loc, action) {
+  ` + describeJS + `
+  const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+  };
+  let candidates = [];
+  if (loc.selector) {
+    try {
+      candidates = Array.from(document.querySelectorAll(loc.selector));
+    } catch (e) {
+      return { error: "invalid CSS selector " + JSON.stringify(loc.selector) + ": " + e.message };
+    }
+  } else if (loc.label) {
+    for (const l of document.querySelectorAll("label")) {
+      if (l.control && norm(l.textContent) === loc.label) candidates.push(l.control);
+    }
+    for (const el of document.querySelectorAll("[aria-label]")) {
+      if (norm(el.getAttribute("aria-label")) === loc.label) candidates.push(el);
+    }
+  } else {
+    const clickable = "button, a, [role=button], [role=link], input[type=submit], input[type=button], summary";
+    for (const el of document.querySelectorAll(clickable)) {
+      if (norm(el.innerText || el.value) === loc.text) candidates.push(el);
+    }
+  }
+  const el = candidates.find(visible);
+  if (!el) {
+    return { wait: candidates.length ? candidates.length + " match, but none is visible" : "nothing matches" };
+  }
+  if (el.disabled) return { wait: describe(el) + " is disabled" };
+  el.scrollIntoView({ block: "center", inline: "center" });
+  if (action === "fill") {
+    if (el.tagName === "SELECT") return { error: describe(el) + " is a <select>; fill types into text fields" };
+    el.focus();
+    if (typeof el.select === "function") {
+      el.select();
+    } else {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
+    if (document.activeElement !== el) return { wait: describe(el) + " can't take focus" };
+    return { ok: true };
+  }
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const hit = document.elementFromPoint(x, y);
+  if (hit !== el && !el.contains(hit)) {
+    return { wait: describe(el) + " is covered by " + (hit ? describe(hit) : "nothing") };
+  }
+  return { ok: true, x, y };
+}`
+
+const showsTextScript = `function (text) {
+  return document.body !== null && document.body.innerText.includes(text);
+}`
+
+// layoutScript measures what the phone checks need. An element inside a
+// container that clips or scrolls sideways doesn't make the page scroll, so
+// it's never named.
+const layoutScript = `(() => {
+  ` + describeJS + `
+  const meta = document.querySelector('meta[name="viewport"]');
+  const content = meta ? meta.getAttribute("content") || "" : "";
+  const de = document.documentElement;
+  const out = {
+    path: location.pathname,
+    hasMeta: meta !== null,
+    meta: content,
+    deviceWidth: /(^|[\s,])width\s*=\s*device-width/.test(content),
+    scrollWidth: de.scrollWidth,
+    viewport: de.clientWidth,
+    widest: "", widestWidth: 0, widestRight: 0,
+  };
+  if (de.scrollWidth <= de.clientWidth || !document.body) return out;
+  const clipped = (el) => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (getComputedStyle(p).overflowX !== "visible") return true;
+    }
+    return false;
+  };
+  for (const el of document.body.querySelectorAll("*")) {
+    const r = el.getBoundingClientRect();
+    const left = r.left + scrollX;
+    const right = r.right + scrollX;
+    if (r.width === 0 || (right <= out.viewport + 0.5 && left >= -0.5) || clipped(el)) continue;
+    if (r.width > out.widestWidth) {
+      out.widest = describe(el);
+      out.widestWidth = r.width;
+      out.widestRight = right;
+    }
+  }
+  return out;
+})()`

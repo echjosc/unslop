@@ -35,6 +35,7 @@ var expectedAllowRules = []string{
 	"Bash(just:*)",
 	"Bash(.claude/skills/unslop-verify/bin/devserver.sh:*)",
 	"Bash(.claude/skills/unslop-verify/bin/scratch.sh:*)",
+	"Bash(.claude/skills/unslop-verify/bin/browser.sh:*)",
 	"Bash(git status:*)",
 	"Bash(git diff:*)",
 	"Bash(git log:*)",

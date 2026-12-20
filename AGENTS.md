@@ -36,7 +36,7 @@ Everything in `template/` gets copied into other people's repos.
 
 ## CLI rules
 
-- **Few dependencies.** The CLI uses Cobra (commands), Fang (styled help, errors, `--version`) and Lip Gloss (colors). Adding any other dependency needs a task that says so.
+- **Few dependencies.** The CLI uses Cobra (commands), Fang (styled help, errors, `--version`), Lip Gloss (colors) and chromedp (`unslop browse` drives Chrome through a pipe, with no debugging port). Adding any other dependency needs a task that says so.
 - **Plain text when not in a terminal.** Colors go through the `Styles` passed to `install.Run`; the install package itself never imports Lip Gloss. Piped output and `NO_COLOR` must stay free of color codes (there's a test).
 - **External tools are optional at runtime.** If mise or Spec Kit is missing, `init` still installs the harness and says what to run next. It never fails for a missing optional tool.
 - **Tests never depend on the network.** Use the fakes in `install_test.go` (`UNSLOP_MISE`, `UNSLOP_SPECIFY`). Tests that need real tools skip with `-short` or when the tool is missing.

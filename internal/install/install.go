@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -131,6 +132,7 @@ var liteFiles = map[string]bool{
 	".claude/hooks/check-on-stop.sh": true,
 	".claude/skills/unslop-verify/bin/devserver.sh": true,
 	".claude/skills/unslop-verify/bin/scratch.sh":   true,
+	".claude/skills/unslop-verify/bin/browser.sh":   true,
 }
 
 // harnessFile is one file to install and the file system it comes from.
@@ -186,6 +188,12 @@ func writeFiles(opts Options, target string, res *Result) (action, error) {
 		if err != nil {
 			return "", err
 		}
+		if rel == "mise.toml" {
+			var pinned bool
+			if want, pinned = pinUnslop(want, opts.Version); !pinned {
+				opts.line("unslop", opts.Styles.Warn, opts.Version+" is a development build, so mise.toml doesn't pin unslop. browser.sh needs it: mise use github:echjosc/unslop@<release>")
+			}
+		}
 		dest := filepath.Join(target, filepath.FromSlash(rel))
 		mode := fileMode(rel)
 
@@ -238,6 +246,27 @@ func fileMode(rel string) fs.FileMode {
 		return 0o755
 	}
 	return 0o644
+}
+
+// unslopVersionPlaceholder marks where mise.toml pins unslop. Copied by hand,
+// it fails `mise install` loudly instead of installing some other version.
+const unslopVersionPlaceholder = `"UNSLOP_VERSION"`
+
+var releaseVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// pinUnslop pins unslop in mise.toml to the version doing the install, so
+// browser.sh runs the same unslop that wrote it. A development build has no
+// release to pin, so its line is left out and pinned is false.
+func pinUnslop(miseToml []byte, version string) (out []byte, pinned bool) {
+	if releaseVersion.MatchString(version) {
+		return bytes.ReplaceAll(miseToml, []byte(unslopVersionPlaceholder), []byte(`"`+strings.TrimPrefix(version, "v")+`"`)), true
+	}
+	for _, line := range bytes.SplitAfter(miseToml, []byte("\n")) {
+		if !bytes.Contains(line, []byte(unslopVersionPlaceholder)) {
+			out = append(out, line...)
+		}
+	}
+	return out, false
 }
 
 func writeFile(path string, data []byte, mode fs.FileMode) error {

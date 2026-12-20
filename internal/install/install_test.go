@@ -239,7 +239,7 @@ func TestLiteInstallsOnlyTheCore(t *testing.T) {
 	mustRun(t, opts)
 
 	got := strings.Join(installedFiles(t, dir), " ")
-	want := ".claude/hooks/check-on-stop.sh .claude/settings.json .claude/skills/unslop-verify/bin/devserver.sh .claude/skills/unslop-verify/bin/scratch.sh AGENTS.md CLAUDE.md Justfile"
+	want := ".claude/hooks/check-on-stop.sh .claude/settings.json .claude/skills/unslop-verify/bin/browser.sh .claude/skills/unslop-verify/bin/devserver.sh .claude/skills/unslop-verify/bin/scratch.sh AGENTS.md CLAUDE.md Justfile"
 	if got != want {
 		t.Errorf("lite installed:\n  %s\nwant:\n  %s", got, want)
 	}
@@ -430,6 +430,7 @@ func TestStackMiseTomlAddsNodeAndPnpm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	template, _ = pinUnslop(template, opts.Version)
 	for _, line := range strings.Split(string(template), "\n") {
 		if strings.Contains(line, "= ") && !strings.Contains(miseToml, line) {
 			t.Errorf("stack mise.toml is missing the template's %q", line)
@@ -438,6 +439,41 @@ func TestStackMiseTomlAddsNodeAndPnpm(t *testing.T) {
 	for _, tool := range []string{"node = ", "pnpm = "} {
 		if !strings.Contains(miseToml, tool) {
 			t.Errorf("stack mise.toml is missing %s", tool)
+		}
+	}
+}
+
+func TestMiseTomlPinsTheReleaseDoingTheInstall(t *testing.T) {
+	for _, stack := range []bool{false, true} {
+		dir := t.TempDir()
+		opts, out := testOpts(t, dir)
+		if stack {
+			opts, out = stackOpts(t, dir)
+		}
+		opts.Version = "v1.2.3"
+		mustRun(t, opts)
+		miseToml := read(t, filepath.Join(dir, "mise.toml"))
+		if !strings.Contains(miseToml, `"github:echjosc/unslop" = "1.2.3"`) || strings.Contains(miseToml, "UNSLOP_VERSION") {
+			t.Errorf("stack %v: mise.toml should pin unslop 1.2.3:\n%s", stack, miseToml)
+		}
+		if strings.Contains(out.String(), "development build") {
+			t.Errorf("stack %v: a release install warned about a development build:\n%s", stack, out)
+		}
+	}
+}
+
+func TestDevelopmentBuildPinsNoUnslopAndSaysSo(t *testing.T) {
+	for _, version := range []string{"dev", "v0.3.1-0.20261201120000-abcdef123456"} {
+		dir := t.TempDir()
+		opts, out := testOpts(t, dir)
+		opts.Version = version
+		mustRun(t, opts)
+		miseToml := read(t, filepath.Join(dir, "mise.toml"))
+		if strings.Contains(miseToml, "echjosc/unslop") || strings.Contains(miseToml, "UNSLOP_VERSION") {
+			t.Errorf("%s: mise.toml should not pin unslop:\n%s", version, miseToml)
+		}
+		if !strings.Contains(out.String(), version+" is a development build, so mise.toml doesn't pin unslop") {
+			t.Errorf("%s: output should say unslop isn't pinned:\n%s", version, out)
 		}
 	}
 }

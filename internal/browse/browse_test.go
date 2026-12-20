@@ -1,0 +1,271 @@
+package browse
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// These tests run real headless Chrome against fixtureApp. They skip with
+// -short or when no Chrome is installed.
+
+const head = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>fixture</title></head><body>`
+
+// fixtureApp is a tiny site: a form that creates a trip, a page with no
+// viewport meta tag, a page with an element wider than a phone, and one whose
+// wide element is inside a sideways-scrolling container.
+func fixtureApp() http.Handler {
+	mux := http.NewServeMux()
+	page := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, body)
+		}
+	}
+	mux.HandleFunc("GET /{$}", page(head+`<p>home</p></body></html>`))
+	mux.HandleFunc("GET /new", page(head+`
+		<form method="post" action="/trips">
+			<label for="name">Trip name</label> <input id="name" name="name" value="draft">
+			<button type="submit">Create trip</button>
+		</form>
+		<script>
+			console.error("fixture console error");
+			setTimeout(() => { throw new Error("fixture exception"); }, 0);
+		</script></body></html>`))
+	mux.HandleFunc("POST /trips", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/trips/"+strings.ToLower(r.FormValue("name")), http.StatusSeeOther)
+	})
+	mux.HandleFunc("GET /trips/{name}", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, head+`<h1>Trip: %s</h1></body></html>`, r.PathValue("name"))
+	})
+	mux.HandleFunc("GET /no-meta", page(`<!doctype html><html><head><title>x</title></head><body><p>no meta</p></body></html>`))
+	mux.HandleFunc("GET /wide", page(head+`<div id="wide" class="banner" style="width:500px">wide</div></body></html>`))
+	mux.HandleFunc("GET /scroller", page(head+`<div style="overflow-x:auto"><div id="inner" style="width:900px">table</div></div></body></html>`))
+	return mux
+}
+
+type run struct {
+	dir string
+	out string
+	err error
+	rec Record
+}
+
+func runScenario(t *testing.T, scenario string) run {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	if _, err := FindChrome(""); err != nil {
+		t.Skipf("no Chrome: %v", err)
+	}
+	server := httptest.NewServer(fixtureApp())
+	t.Cleanup(server.Close)
+	repo := gitRepo(t)
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
+	path := filepath.Join(t.TempDir(), "scenario.json")
+	writeFile(t, path, scenario)
+
+	var out bytes.Buffer
+	dir, err := Run(context.Background(), Options{Dir: repo, URL: server.URL, Scenario: path, Version: "test", Out: &out})
+	r := run{dir: dir, out: out.String(), err: err}
+	if dir == "" {
+		t.Fatalf("no evidence written: %v\n%s", err, r.out)
+	}
+	if want := filepath.Join(repo, ".git", "unslop-evidence"); filepath.Dir(dir) != want {
+		t.Errorf("evidence in %s, want a folder in %s", dir, want)
+	}
+	data, readErr := os.ReadFile(filepath.Join(dir, "run.json"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err := json.Unmarshal(data, &r.rec); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r run) viewport(t *testing.T, name string) ViewportResult {
+	t.Helper()
+	for _, vp := range r.rec.Viewports {
+		if vp.Name == name {
+			return vp
+		}
+	}
+	t.Fatalf("no viewport %s in run.json", name)
+	return ViewportResult{}
+}
+
+func (r run) check(t *testing.T, viewport, check, path string) CheckResult {
+	t.Helper()
+	for _, c := range r.viewport(t, viewport).Checks {
+		if c.Check == check && c.Path == path {
+			return c
+		}
+	}
+	t.Fatalf("no %s check on %s at %s in run.json:\n%s", check, path, viewport, r.out)
+	return CheckResult{}
+}
+
+func exitCode(err error) int {
+	var exit *ExitError
+	if errors.As(err, &exit) {
+		return exit.Code
+	}
+	if err != nil {
+		return -1
+	}
+	return 0
+}
+
+func TestRunSubmitsAFormAtPhoneAndDesktopWidths(t *testing.T) {
+	scenario := `{
+		"viewports": ["phone", 1280],
+		"steps": [
+			{"goto": "/new"},
+			{"fill": {"label": "Trip name", "value": "Lisbon"}},
+			{"click": {"text": "Create trip"}},
+			{"wait_for": {"path": "/trips/*"}},
+			{"wait_for": {"text": "Trip: lisbon"}},
+			{"screenshot": "created"}
+		]
+	}`
+	r := runScenario(t, scenario)
+	if r.err != nil || !r.rec.Passed {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+	var stored, written bytes.Buffer
+	if err := json.Compact(&stored, r.rec.Scenario); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Compact(&written, []byte(scenario)); err != nil {
+		t.Fatal(err)
+	}
+	if stored.String() != written.String() {
+		t.Errorf("run.json should keep the scenario as written, got %s", r.rec.Scenario)
+	}
+	for _, name := range []string{"phone", "1280"} {
+		vp := r.viewport(t, name)
+		if !strings.HasSuffix(vp.FinalURL, "/trips/lisbon") {
+			t.Errorf("%s: final URL %s, want /trips/lisbon (fill replaces the field's value)", name, vp.FinalURL)
+		}
+		for _, file := range []string{"page.txt", "final.png", "created.png"} {
+			data, err := os.ReadFile(filepath.Join(r.dir, name, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(data)
+			if vp.Files[file] != hex.EncodeToString(sum[:]) {
+				t.Errorf("%s/%s: run.json hash doesn't match the file", name, file)
+			}
+			if !strings.Contains(r.out, name+"/"+file+" sha256:"+vp.Files[file]) {
+				t.Errorf("output doesn't list %s/%s with its hash:\n%s", name, file, r.out)
+			}
+		}
+		if text, _ := os.ReadFile(filepath.Join(r.dir, name, "page.txt")); !strings.Contains(string(text), "Trip: lisbon") {
+			t.Errorf("%s/page.txt = %q", name, text)
+		}
+		var console []string
+		for _, c := range vp.Console {
+			console = append(console, c.Type+": "+c.Text)
+		}
+		joined := strings.Join(console, "\n")
+		if !strings.Contains(joined, "error: fixture console error") || !strings.Contains(joined, "exception: ") || !strings.Contains(joined, "fixture exception") {
+			t.Errorf("%s: console errors and exceptions not recorded, got:\n%s", name, joined)
+		}
+	}
+	if c := r.check(t, "phone", "viewport-meta", "/trips/lisbon"); !c.OK {
+		t.Errorf("viewport-meta failed on a page that has it: %+v", c)
+	}
+	if c := r.check(t, "phone", "no-sideways-scroll", "/new"); !c.OK {
+		t.Errorf("no-sideways-scroll failed on a narrow page: %+v", c)
+	}
+	if n := len(r.viewport(t, "1280").Checks); n != 0 {
+		t.Errorf("the phone checks ran at 1280: %+v", r.viewport(t, "1280").Checks)
+	}
+	if len(r.rec.Git.Head) != 40 || r.rec.Git.Dirty || !strings.Contains(r.rec.Chrome, "Chrome") {
+		t.Errorf("git state or Chrome version not recorded: %+v %q", r.rec.Git, r.rec.Chrome)
+	}
+}
+
+func TestRunFailsAPhonePageWithoutViewportMeta(t *testing.T) {
+	r := runScenario(t, `{"viewports": ["phone", 1280], "steps": [{"goto": "/no-meta"}]}`)
+	if exitCode(r.err) != ExitFailed || r.rec.Passed {
+		t.Fatalf("exit %d, passed %v; want %d\n%s", exitCode(r.err), r.rec.Passed, ExitFailed, r.out)
+	}
+	c := r.check(t, "phone", "viewport-meta", "/no-meta")
+	if c.OK || !strings.Contains(c.Detail, `no <meta name="viewport">`) {
+		t.Errorf("viewport-meta = %+v", c)
+	}
+	if !strings.Contains(r.out, "FAIL  check viewport-meta on /no-meta") {
+		t.Errorf("output doesn't show the failed check:\n%s", r.out)
+	}
+}
+
+func TestRunNamesTheWidestOverflowingElement(t *testing.T) {
+	r := runScenario(t, `{"viewports": ["phone"], "steps": [{"goto": "/wide"}]}`)
+	if exitCode(r.err) != ExitFailed {
+		t.Fatalf("exit %d, want %d\n%s", exitCode(r.err), ExitFailed, r.out)
+	}
+	c := r.check(t, "phone", "no-sideways-scroll", "/wide")
+	if c.OK || !strings.Contains(c.Detail, "widest overflowing element: div#wide.banner (500px wide") {
+		t.Errorf("no-sideways-scroll = %+v", c)
+	}
+}
+
+// A wide table in a container that scrolls sideways is fine on a phone; the
+// check must not flag it.
+func TestRunAllowsOverflowInsideAScrollingContainer(t *testing.T) {
+	r := runScenario(t, `{"viewports": ["phone"], "steps": [{"goto": "/scroller"}]}`)
+	if r.err != nil {
+		t.Fatalf("run failed: %v\n%s", r.err, r.out)
+	}
+}
+
+func TestRunStopsAtAFailedStepAndKeepsEvidence(t *testing.T) {
+	r := runScenario(t, `{"viewports": [1280], "steps": [
+		{"goto": "/new"},
+		{"click": {"text": "Delete trip", "timeout_ms": 300}},
+		{"screenshot": "never"}
+	]}`)
+	if exitCode(r.err) != ExitFailed {
+		t.Fatalf("exit %d, want %d\n%s", exitCode(r.err), ExitFailed, r.out)
+	}
+	steps := r.viewport(t, "1280").Steps
+	if len(steps) != 2 || steps[1].OK || !strings.Contains(steps[1].Error, "nothing matches") {
+		t.Errorf("steps = %+v", steps)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "1280", "final.png")); err != nil {
+		t.Errorf("no final screenshot after a failed step: %v", err)
+	}
+}
+
+func TestRunFailsClearlyWhenNothingAnswers(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+	path := filepath.Join(t.TempDir(), "scenario.json")
+	writeFile(t, path, `{"viewports": ["phone"], "steps": [{"goto": "/"}]}`)
+	executable, err := os.Executable() // any executable file passes as Chrome: it's never started
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Run(context.Background(), Options{Dir: gitRepo(t), URL: "http://" + addr, Scenario: path, Chrome: executable, Out: &bytes.Buffer{}})
+	if exitCode(err) != ExitMissing || !strings.Contains(err.Error(), "devserver.sh start") {
+		t.Errorf("err = %v, want exit %d pointing at devserver.sh", err, ExitMissing)
+	}
+}

@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/echjosc/unslop/internal/browse"
 )
 
 func runCLI(t *testing.T, args ...string) (err error, stdout, stderr string) {
@@ -126,8 +129,8 @@ func TestInitLiteStackDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err %v, stderr %s", err, errOut)
 	}
-	if !strings.Contains(out, "unslop: 7 to add") || strings.Contains(out, "speckit") {
-		t.Errorf("want 7 files and no Spec Kit, got:\n%s", out)
+	if !strings.Contains(out, "unslop: 8 to add") || strings.Contains(out, "speckit") {
+		t.Errorf("want 8 files and no Spec Kit, got:\n%s", out)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Error("dry run wrote files")
@@ -147,5 +150,33 @@ func TestInitRecordsStackInManifest(t *testing.T) {
 	}
 	if !strings.Contains(string(manifest), `"stack": "tanstack-start-cloudflare"`) {
 		t.Errorf(".unslop.json should record the stack, got:\n%s", manifest)
+	}
+}
+
+func TestBrowseRunExitCodes(t *testing.T) {
+	scenario := filepath.Join(t.TempDir(), "scenario.json")
+	if err := os.WriteFile(scenario, []byte(`{"viewports": ["phone"], "steps": [{"goto": "/"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"unknown flag", []string{"browse", "run", "--nope", scenario}, browse.ExitUsage},
+		{"no scenario", []string{"browse", "run", "--url", "http://localhost:5173"}, browse.ExitUsage},
+		{"no url", []string{"browse", "run", scenario}, browse.ExitUsage},
+		{"remote url", []string{"browse", "run", "--url", "https://example.com", scenario}, browse.ExitUsage},
+		{"no chrome", []string{"browse", "run", "--url", "http://localhost:5173", scenario}, browse.ExitMissing},
+	}
+	t.Setenv("UNSLOP_CHROME", filepath.Join(t.TempDir(), "no-chrome"))
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err, _, _ := runCLI(t, c.args...)
+			var exit *browse.ExitError
+			if !errors.As(err, &exit) || exit.Code != c.code {
+				t.Errorf("err = %v, want exit code %d", err, c.code)
+			}
+		})
 	}
 }

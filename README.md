@@ -47,7 +47,7 @@ unslop --help
 
 `unslop init` never overwrites. If a file already exists and differs, it writes `<file>.unslop-new` next to it for you to merge. It runs `mise install` only when it created `mise.toml` itself; if your repo already had one, merge it and run `just setup`. It records the installed version in `.unslop.json`.
 
-`--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, the Stop hook, `devserver.sh`, `scratch.sh` and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `Justfile` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
+`--lite` installs only `AGENTS.md`, `CLAUDE.md`, the `Justfile`, the Stop hook, `devserver.sh`, `scratch.sh`, `browser.sh` and `.claude/settings.json` (guardrail permissions plus the hook), and implies `--no-speckit`. `--stack <name>` writes a `Justfile` whose recipes already work for that stack, plus any other files the stack provides, and records the stack in `.unslop.json`. Today the only stack is `tanstack-start-cloudflare` (TanStack Start on Cloudflare Workers with pnpm), which also adds Node and pnpm to `mise.toml`. Both flags work with each other and with `--dry-run`.
 
 Then:
 
@@ -63,7 +63,7 @@ AGENTS.md                         rules every agent follows
 CLAUDE.md                         points Claude Code at AGENTS.md
 ROADMAP.md                        Now / Next / Later / Done
 Justfile                          the five-command contract
-mise.toml                         just, jq, uv
+mise.toml                         just, jq, uv, and unslop pinned to the version that ran init
 contracts/README.md               where building-block contracts go
 docs/FEATURE-MAP.md               how to reach and verify each feature
 .claude/settings.json             permissions + Stop hook
@@ -72,6 +72,7 @@ docs/FEATURE-MAP.md               how to reach and verify each feature
 .claude/skills/unslop-verify/     verify like a user; reusable tools in bin/
 .claude/skills/unslop-verify/bin/devserver.sh  start, find and stop the dev server (`just dev`)
 .claude/skills/unslop-verify/bin/scratch.sh    create and delete scratch folders in .tmp/scratch/ (kept out of git)
+.claude/skills/unslop-verify/bin/browser.sh    check pages in headless Chrome at phone and desktop widths, keep the evidence
 .claude/skills/unslop-ladder/     turn a finding into a check or rule
 .claude/skills/unslop-garden/     sweep for patterns agents shouldn't copy
 .github/workflows/check.yml       CI runs `just check`
