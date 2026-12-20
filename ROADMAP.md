@@ -1,9 +1,11 @@
 ## Now
 
+- Browser tool fixes from tripmates 002: fill works on date/time inputs and fails loudly when a value doesn't stick; <select> support; browser.sh runs the version pinned in mise.toml → release v0.4.1
 - update phase 6 (docs/update.md): one plan-then-apply engine for init and update; no specify-cli line in mise.toml under --no-speckit; template settings deny `git add`
 
 ## Next
 
+- Template AGENTS.md: agents never suggest the `owner:` commit prefix for their own work (agents suggested it five times across unslop and tripmates)
 - Tests check Result values instead of output text (the "5 to add" matched "15 to add" finding)
 - Lite redesign: keep the verification side (verify skill, FEATURE-MAP), drop planning (Spec Kit, ROADMAP, contracts), give lite its own AGENTS.md overlay, and test that every path AGENTS.md mentions is installed
 
@@ -21,9 +23,10 @@
 - Pin tool versions (Spec Kit especially) instead of "latest"
 - tanstack-start-cloudflare stack: evaluate Cloudflare's `cf` CLI as a replacement for wrangler (wrangler now warns that `cf` 1.0 is the recommended default)
 - Weekly scheduled CI job: scaffold a fresh TanStack Start app with the stack and run check-fast, to catch scaffold drift
-- browser.sh: fill support for <select>
 - browser.sh: match request bodies (e.g. GraphQL operationName)
 - Codex support: generate .codex/ (hooks.json, reviewer agent) from the template, like .claude/
+- browser.sh engine: if chromedp gaps keep appearing (date inputs were the first), swap the engine to Playwright while keeping the scenario/evidence/check layer
+- .goreleaser.yaml: filter "^owner:" commits out of release changelogs
 
 ## Done
 
