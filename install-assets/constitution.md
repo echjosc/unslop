@@ -6,7 +6,7 @@ This project follows the unslop method. The rules agents must follow live in `AG
 
 ### I. Verified, not claimed
 
-Every feature has a stated way to prove it works the way a user experiences it. Plans include how each user story will be verified (see `docs/FEATURE-MAP.md` and the `unslop-verify` skill). "Tests pass" alone is not done.
+Every feature has a stated way to prove it works the way a user experiences it. Plans include how each user story will be verified (see `docs/FEATURE-MAP.md` and the `unslop-verify` skill). "Tests pass" alone is not done. A break-it check in a plan or quickstart names the unit test expected to fail and is written so it still compiles.
 
 ### II. Enforce, don't remind
 
@@ -28,4 +28,4 @@ Nothing is planned that leaves a pattern we wouldn't want copied: no workaround 
 
 Only the project owner changes this file, `AGENTS.md` or `contracts/`. Agents propose changes in their reports.
 
-**Version**: 1.0.0 | **Ratified**: TODO(RATIFICATION_DATE) | **Last Amended**: TODO(RATIFICATION_DATE)
+**Version**: 1.1.0 | **Ratified**: TODO(RATIFICATION_DATE) | **Last Amended**: TODO(RATIFICATION_DATE)

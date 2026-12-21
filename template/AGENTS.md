@@ -45,6 +45,7 @@ A task is done only when all of these are true:
 - **Never suggest the `owner:` commit prefix for your work.** `owner:` marks commits where the human edited files themselves, and the reviewer doesn't flag what they change. A commit message you suggest never starts with it.
 - **Never read, print or edit `.env` or `.dev.vars` files or secrets.** Use made-up data in fixtures, seeds and tests. Git must never track `.env`, `.env.*` or `.dev.vars*` files (CI fails if it does); name a committed example file `env.example` or `example.dev.vars`.
 - **Fix the cause, never the check.** Don't weaken tests, edit lint or test config, add ignore or disable comments, or change shared values to make a check pass. If you can't pass a check honestly, stop and report it.
+- **A break-it check fails on its test.** When you break code on purpose to prove a test catches it, write the break so it still compiles. It counts only if `just check-fast` fails on the named test, not on formatting, lint or type checking.
 - **Leave only patterns worth copying.** No commented-out code. No comments that explain around a bug instead of fixing it. No "temporary" workarounds. Other agents will copy whatever you leave.
 - **Use the paved road.** If the repo already has a way to do something, use it. Don't add a second way. If the existing way doesn't fit, ask.
 - **Work only on what you're given, then stop.** That's a whole phase of a `tasks.md`, or specific task IDs. Report when it's done; don't start the next thing.

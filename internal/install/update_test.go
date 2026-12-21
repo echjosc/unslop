@@ -455,6 +455,25 @@ func TestUpdateConstitutionKeepsRatifiedDate(t *testing.T) {
 	}
 }
 
+// The fixture is the current embedded constitution, so editing it never breaks
+// this test (the legacy test used a v0.2.0 copy and broke on the first edit).
+func TestUpdateConstitutionAlreadyCurrentIsSame(t *testing.T) {
+	dir := installOld(t, unslop.Template(), func(opts *Options) {
+		t.Setenv("UNSLOP_SPECIFY", fakeSpecify(t))
+		opts.SpecKit = true
+	})
+	before := read(t, filepath.Join(dir, constitutionPath))
+
+	opts, out := updateOpts(dir, unslop.Template())
+	mustUpdate(t, opts)
+	if got := actionLine(out.String(), constitutionPath); got != "same" {
+		t.Errorf("constitution action = %q, want same\n%s", got, out)
+	}
+	if got := read(t, filepath.Join(dir, constitutionPath)); got != before {
+		t.Errorf("an up-to-date constitution must be left as is:\n%s", got)
+	}
+}
+
 // Running update twice in a row must change nothing the second time.
 func TestUpdateSecondRunIsAllSame(t *testing.T) {
 	old := copyFS(t, unslop.Template())

@@ -178,8 +178,11 @@ func TestLegacyTripmatesShapedRepoMigratesWithNoConflicts(t *testing.T) {
 	if got := actionLine(out.String(), "ROADMAP.md"); got != "keep" {
 		t.Errorf("ROADMAP.md action = %q, want keep", got)
 	}
-	if got := actionLine(out.String(), constitutionPath); got != "same" {
-		t.Errorf("the unedited constitution should be same, got %q", got)
+	if got := actionLine(out.String(), constitutionPath); got != "replace" {
+		t.Errorf("the unedited constitution should be replace, got %q", got)
+	}
+	if got := read(t, filepath.Join(dir, constitutionPath)); withoutDateLine(got) != withoutDateLine(unslop.Constitution) {
+		t.Errorf("the constitution should be the current one:\n%s", got)
 	}
 }
 
