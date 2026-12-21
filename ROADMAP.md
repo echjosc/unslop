@@ -5,6 +5,9 @@
 ## Next
 
 - Installer cleanup (docs/update.md phase 6): one engine for init and update; stacks supply only their extra settings entries instead of a full copy of settings.json; no specify-cli line under --no-speckit
+- serverfn.sh: optional member cookie jar (`--cookie-jar <path>`, read and written like curl's `-b`/`-c`) and a plain-JSON output mode that decodes seroval, so member-side checks stop hand-building fn_id and payloads (hit in tripmates 004 and 005)
+- Quickstart rule in the template: a scenario run during a setup phase checks only what exists by the end of that phase; later fields go to that phase's checkpoint (hit in tripmates 005 T001)
+- browser.sh: fake replies can carry headers; a fail-once option
 
 ## Later
 
